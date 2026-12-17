@@ -364,5 +364,6 @@ export function deleteDoc(id) {
   });
 }
 
-document.addEventListener('DOMContentLoaded', boot);
-if (document.readyState !== 'loading') boot();
+// مدخل واحد للإقلاع فقط
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
+else boot();

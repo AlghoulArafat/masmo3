@@ -1,4 +1,5 @@
-const CACHE = 'masmo3-v2';
+const CACHE = 'masmo3-v3';
+const PREFIX = 'masmo3-';
 const ASSETS = ["assets/fonts/cairo-400-ar.woff2", "assets/fonts/cairo-400-lat.woff2", "assets/fonts/cairo-600-ar.woff2", "assets/fonts/cairo-600-lat.woff2", "assets/fonts/cairo-700-ar.woff2", "assets/fonts/cairo-700-lat.woff2", "assets/fonts/cairo-900-ar.woff2", "assets/fonts/cairo-900-lat.woff2", "css/app.css", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "index.html", "js/app.js", "js/db.js", "js/ocr.js", "js/order.js", "js/parse.js", "js/reader.js", "js/settings.js", "js/state.js", "js/textfix.js", "js/tts.js", "js/ui.js", "manifest.webmanifest", "vendor/mammoth.browser.min.js", "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs", "vendor/tesseract/core/tesseract-core-lstm.wasm.js", "vendor/tesseract/core/tesseract-core-simd-lstm.wasm.js", "vendor/tesseract/core/tesseract-core-simd.wasm.js", "vendor/tesseract/core/tesseract-core.wasm.js", "vendor/tesseract/lang/ara.traineddata", "vendor/tesseract/lang/ara.traineddata.gz", "vendor/tesseract/tesseract.min.js", "vendor/tesseract/worker.min.js"];
 
 async function addWithRetry(c, u) {
@@ -34,8 +35,9 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
+    // نمسح كاشات تطبيقنا فقط. أي تطبيق تاني على نفس الدومين له كاشاته الخاصة.
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });
