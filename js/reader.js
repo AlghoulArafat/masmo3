@@ -51,12 +51,12 @@ export async function renderReader(id, tab = 'content') {
   S.view = 'reader';
   const v = view();
   v.className = 'view reader';
-  v.innerHTML = '<div class="empty"><p>بيتفتح…</p></div>';
+  v.innerHTML = '<div class="empty"><p>جارٍ الفتح…</p></div>';
   const doc = await loadDoc(id);
   if (!doc) { toast('المستند غير موجود'); location.hash = '#/library'; return; }
   if (!S.segs.length) {
     v.innerHTML = '';
-    v.append(h('div', { class: 'empty' }, h('div', { class: 'ei' }, ico('doc')), h('h3', { text: 'مفيش نص في المستند' }), h('p', { text: 'الملف ده متحلل بس مفيش فيه نص يتقرا.' })));
+    v.append(h('div', { class: 'empty' }, h('div', { class: 'ei' }, ico('doc')), h('h3', { text: 'لا يوجد نص في هذا المستند' }), h('p', { text: 'تم تحليل الملف، لكن لا يوجد نص قابل للقراءة.' })));
     renderTabbar('library');
     return;
   }
@@ -207,8 +207,8 @@ function renderElements(root) {
   const els = elementBlocks();
   if (!els.length) {
     root.append(h('div', { class: 'empty' }, h('div', { class: 'ei' }, ico('image')),
-      h('h3', { text: 'مفيش عناصر' }),
-      h('p', { text: 'المستند ده كله نص، مفيش فيه صور أو جداول.' })));
+      h('h3', { text: 'لا توجد عناصر' }),
+      h('p', { text: 'هذا المستند نصّي بالكامل، ولا يحتوي على صور أو جداول.' })));
     return;
   }
   root.append(h('div', { class: 'sect' }, h('h2', { text: 'العناصر' }),
@@ -244,7 +244,7 @@ function renderPage(root) {
     h('h2', { text: `صفحة ${arNum(pageNo)}` }),
     h('span', { class: 'sort', text: `من ${arNum(pages)}` })));
   const bs = S.blocks.filter(b => (b.page || 1) === pageNo);
-  if (!bs.length) paper.append(h('p', { class: 'para', text: 'الصفحة دي فاضية أو محتواها اتحوّل لصفحة تانية.' }));
+  if (!bs.length) paper.append(h('p', { class: 'para', text: 'هذه الصفحة فارغة، أو انتقل محتواها إلى صفحة أخرى.' }));
   for (const b of bs) paper.append(blockEl(b));
   root.append(paper);
   root.append(h('div', { class: 'btnrow' },
@@ -324,7 +324,7 @@ function jumpNextHeading() {
   for (let i = S.curSeg + 1; i < S.segs.length; i++) {
     if (S.segs[i].kind === 'heading') { jumpTo(i); return; }
   }
-  toast('مفيش عنوان بعد كده');
+  toast('لا يوجد عنوان بعد هذا الموضع');
 }
 
 // ---------------- الإبراز ----------------
@@ -432,7 +432,7 @@ export async function renderElement(docId, blockIdx) {
   }
 
   v.append(h('div', { class: 'note' }, ico('lock'),
-    h('span', { text: 'الوصف والنص المستخرج بيتحفظوا مع الملف، فبيرجعوا زي ما هما أوفلاين في أي وقت من غير ما يتحسبوا تاني.' })));
+    h('span', { text: 'يُحفظ الوصف والنص المستخرج مع الملف، فيعودان كما هما دون إنترنت وفي أي وقت، دون إعادة معالجة.' })));
 
   v.append(h('div', { class: 'btnrow', style: { marginTop: '14px' } },
     h('button', { class: 'btn plain', onclick: () => { location.hash = `#/reader/${docId}?tab=content`; } }, ico('list'), h('span', { text: 'الرجوع للمحتوى' })),
@@ -462,7 +462,7 @@ function readElement(b) {
   S.segs = segs; S.curSeg = 0;
   S.player.load(segs, 0);
   S.player.play();
-  toast('بيقرا العنصر…');
+  toast('جارٍ قراءة العنصر…');
   const restore = () => {
     S.segs = savedSegs; S.curSeg = savedCur; S.doc = savedDoc;
     window.removeEventListener('playend', restore);

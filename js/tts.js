@@ -193,7 +193,7 @@ export class Player {
 }
 
 // ---- الأصوات ----
-// 1 = في صوت عربي على الجهاز، 0 = مفيش، -1 = مش معروف
+// 1 = يوجد صوت عربي على الجهاز، 0 = لا يوجد، -1 = غير معروف
 export function arabicVoiceState() {
   try {
     if (NATIVE && NATIVE.arabicAvailable) return NATIVE.arabicAvailable();
@@ -201,6 +201,29 @@ export function arabicVoiceState() {
   const vs = listVoices();
   if (vs.some(v => v.ar)) return 1;
   return -1;
+}
+
+// معلومات محرك الصوت الحالي على الجهاز
+export function engineInfo() {
+  try {
+    if (NATIVE) {
+      return {
+        pkg: (NATIVE.engineName && NATIVE.engineName()) || '',
+        arabic: NATIVE.arabicAvailable ? NATIVE.arabicAvailable() : -1,
+      };
+    }
+  } catch (e) {}
+  return { pkg: '', arabic: -1 };
+}
+
+export function engineLabel(pkg) {
+  if (!pkg) return '';
+  if (/google/i.test(pkg)) return 'Google';
+  if (/samsung|SMT/i.test(pkg)) return 'Samsung';
+  if (/pico/i.test(pkg)) return 'Pico';
+  if (/huawei|honor/i.test(pkg)) return 'Huawei';
+  if (/xiaomi|miui/i.test(pkg)) return 'Xiaomi';
+  return pkg;
 }
 
 export function openTtsSettings() {

@@ -29,7 +29,7 @@ export async function boot() {
     },
     state: (p) => window.dispatchEvent(new CustomEvent('playstate', { detail: p })),
     end: () => { toast('وصلت لآخر المستند'); window.dispatchEvent(new CustomEvent('playend')); },
-    error: (e) => toast(e === 'not-allowed' ? 'المتصفح منع تشغيل الصوت، المس زر التشغيل' : 'تعذّر تشغيل الصوت'),
+    error: (e) => toast(e === 'not-allowed' ? 'منع المتصفح تشغيل الصوت. اضغط زر التشغيل.' : 'تعذّر تشغيل الصوت'),
     sleep: () => { toast('توقف الصوت حسب مؤقت النوم'); window.dispatchEvent(new CustomEvent('playsleep')); },
     sleepTick: (s) => window.dispatchEvent(new CustomEvent('sleeptick', { detail: s })),
   });
@@ -45,11 +45,11 @@ export async function boot() {
   window.addEventListener('hashchange', route);
   window.addEventListener('tts-nolanguage', () => {
     S.player.stop();
-    toast('جهازك مفيهوش صوت عربي مثبّت');
+    toast('لا يوجد صوت عربي مثبّت على هذا الجهاز');
     sheet(h('div', {},
-      h('h3', { text: 'مفيش صوت عربي على الجهاز' }),
-      h('div', { class: 'sd', text: 'مسموع بيقرا بالصوت المثبّت في النظام. لو مفيش صوت عربي، الحروف مش هتتقرا (الأرقام بس هتتقرا بلغة الجهاز).' }),
-      h('div', { class: 'note' }, ico('speaker'), h('span', { text: 'الحل: نزّل صوت عربي من إعدادات النظام (Google TTS أو أي محرّك فيه عربي)، وبعدها ارجع للإعدادات واضغط «تحديث الأصوات».' })),
+      h('h3', { text: 'لا يوجد صوت عربي على هذا الجهاز' }),
+      h('div', { class: 'sd', text: 'مسموع يقرأ بالصوت المثبّت في النظام. إذا لم يكن هناك صوت عربي، فلن تُقرأ الحروف (تُقرأ الأرقام فقط بلغة الجهاز).' }),
+      h('div', { class: 'note' }, ico('speaker'), h('span', { text: 'الحل: الإعدادات ← الإدارة العامة ← تحويل النص إلى كلام ← المحرك المفضل ← Google، ثم من إعدادات محرك Google: تنزيل بيانات الصوت ← العربية. بعدها اضغط «تحديث الأصوات».' })),
       h('div', { class: 'btnrow' },
         h('button', { class: 'btn plain', onclick: closeSheet, text: 'تمام' }),
         h('button', { class: 'btn primary', onclick: () => { if (!openTtsSettings()) toast('إعدادات النظام ثم اللغة والإدخال ثم تحويل النص إلى كلام'); }, text: 'افتح إعدادات الصوت' })
@@ -58,7 +58,7 @@ export async function boot() {
   });
   S.ready = true;
   route();
-  // داخل نسخة الأندرويد مفيش service worker (الملفات محلية أصلًا)
+  // داخل نسخة الأندرويد لا يوجد service worker (الملفات محلية أصلًا)
   const isNativeApp = !!window.AndroidTTS;
   if (!isNativeApp && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').then(async () => {
@@ -168,8 +168,8 @@ export function renderLibrary() {
     if (!docs.length) {
       listWrap.append(h('div', { class: 'empty' },
         h('div', { class: 'ei' }, ico('book')),
-        h('h3', { text: S.docs.length ? 'لا نتائج مطابقة' : 'المكتبة فاضية' }),
-        h('p', { text: S.docs.length ? 'جرّب كلمة تانية أو غيّر الفلتر.' : 'ابدأ باستيراد ملف PDF أو Word أو صورة، وكل حاجة هتتقرا بالصوت من غير إنترنت.' }),
+        h('h3', { text: S.docs.length ? 'لا توجد نتائج مطابقة' : 'المكتبة فارغة' }),
+        h('p', { text: S.docs.length ? 'جرّب كلمة أخرى أو غيّر الفلتر.' : 'ابدأ باستيراد ملف PDF أو Word أو صورة، وسيُقرأ كل شيء بالصوت دون إنترنت.' }),
         h('div', { class: 'btnrow', style: { marginTop: '16px' } },
           h('button', { class: 'btn primary', onclick: openImport }, 'استيراد ملف'))
       ));
@@ -223,7 +223,7 @@ function docRow(d) {
   const stateTxt = d.status === 'ready' ? 'جاهز' : d.status === 'processing' ? 'قيد التحليل' : 'متوقف';
   return h('div', {
     class: 'doc', onclick: () => {
-      if (d.status === 'processing') { toast('الملف لسه بيتحلل'); return; }
+      if (d.status === 'processing') { toast('الملف قيد التحليل الآن'); return; }
       go(`#/reader/${d.id}`);
     },
   },
@@ -245,7 +245,7 @@ export function openImport() {
   );
   sheet(h('div', {},
     h('h3', { text: 'استيراد' }),
-    h('div', { class: 'sd', text: 'كل الملفات بتتحلل على جهازك، مفيش أي رفع لأي سيرفر.' }),
+    h('div', { class: 'sd', text: 'تُحلَّل كل الملفات على جهازك، ولا يُرفع أي شيء إلى أي سيرفر.' }),
     opt('doc', 'ملف PDF', 'بطبقة النص، والصفحات الممسوحة تُقرأ بصريًا على الجهاز', () => { closeSheet(); pickFiles('.pdf,application/pdf'); }),
     opt('doc', 'ملف Word', 'صيغة .docx مع العناوين والقوائم والجداول', () => { closeSheet(); pickFiles('.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document'); }),
     opt('camera', 'صورة بالكاميرا', 'صوّر الصفحة والنص العربي يتقرأ على الجهاز', () => { closeSheet(); pickFiles('image/*', 'environment'); }),
@@ -266,7 +266,7 @@ export async function importFiles(files) {
 async function importOne(file) {
   const kind = detectKind(file);
   if (kind === 'doc-unsupported') { toast('ملفات .doc القديمة غير مدعومة، حوّلها إلى .docx أولًا'); return; }
-  if (kind === 'unknown') { toast('النوع ده غير مدعوم في النسخة دي'); return; }
+  if (kind === 'unknown') { toast('هذا النوع غير مدعوم في هذه النسخة'); return; }
 
   const id = uid('doc');
   const doc = {
@@ -281,9 +281,9 @@ async function importOne(file) {
 
   const box = sheet(h('div', {},
     h('h3', { text: doc.title }),
-    h('div', { class: 'sd', text: 'بيتحلل على الجهاز…' }),
+    h('div', { class: 'sd', text: 'جارٍ التحليل على الجهاز…' }),
     h('div', { class: 'progress-line' }, h('div', { class: 'pb' }, h('i')), h('span', { class: 'pct2', text: '٠٪' })),
-    h('div', { class: 'note' }, ico('lock'), h('span', { text: 'المعالجة كلها محلية. الملف مش بيطلع من جهازك.' }))
+    h('div', { class: 'note' }, ico('lock'), h('span', { text: 'المعالجة كلها محلية. الملف لا يغادر جهازك.' }))
   ), { dismissable: false });
   const bar = box.querySelector('.pb i');
   const pctEl = box.querySelector('.pct2');
@@ -347,7 +347,7 @@ async function importOne(file) {
     sheet(h('div', {},
       h('h3', { text: 'تعذّر تحليل الملف' }),
       h('div', { class: 'sd', text: String(err.message || err) }),
-      h('div', { class: 'note' }, ico('lock'), h('span', { text: 'الملف محفوظ في المكتبة بحالة «متوقف»، وتقدر تحذفه من هناك.' })),
+      h('div', { class: 'note' }, ico('lock'), h('span', { text: 'الملف محفوظ في المكتبة بحالة «متوقف»، ويمكنك حذفه من هناك.' })),
       h('div', { class: 'btnrow' }, h('button', { class: 'btn primary', onclick: closeSheet, text: 'تمام' }))
     ));
     renderLibrary();
@@ -372,7 +372,7 @@ export async function saveProgress() {
 }
 
 export function deleteDoc(id) {
-  confirmSheet('حذف المستند', 'هيتحذف من المكتبة نهائيًا مع موضع الاستماع. الملف الأصلي على جهازك مش هيتأثر.', 'احذف', async () => {
+  confirmSheet('حذف المستند', 'سيُحذف من المكتبة نهائيًا مع موضع الاستماع. الملف الأصلي على جهازك لن يتأثر.', 'احذف', async () => {
     await db.deleteDoc(id);
     S.docs = S.docs.filter(d => d.id !== id);
     go('#/library');
