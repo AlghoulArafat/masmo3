@@ -13,7 +13,10 @@ const view = () => document.getElementById('view');
 const tabbar = () => document.getElementById('tabbar');
 
 // ---------------- الإقلاع ----------------
+let booted = false;
 export async function boot() {
+  if (booted) return;
+  booted = true;
   await loadSettings();
   applyTheme();
   S.docs = (await db.all('docs')).sort((a, b) => (b.lastOpenedAt || b.createdAt) - (a.lastOpenedAt || a.createdAt));
@@ -43,7 +46,18 @@ export async function boot() {
   S.ready = true;
   route();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js').then(async () => {
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const target = navigator.serviceWorker.controller || reg.active;
+        if (target) target.postMessage({ type: 'warm' });
+      } catch (e) {}
+    }).catch(() => {});
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      if (ev.data && ev.data.type === 'warmed' && ev.data.left) {
+        console.warn('[sw] ملفات لم تُخزَّن:', ev.data.left);
+      }
+    });
   }
   // فحص تجريبي آلي
   window.__masmo3 = { S, importFiles, db };
@@ -102,6 +116,7 @@ export function renderLibrary() {
   document.querySelectorAll('.player').forEach(e => e.remove());
   const v = view();
   v.className = 'view';
+  v.innerHTML = '';
   renderTabbar('library');
   const ready = S.docs.filter(d => d.status === 'ready');
   const total = S.docs.length;
@@ -112,7 +127,7 @@ export function renderLibrary() {
   });
 
   const chips = h('div', { class: 'chips' },
-    ...[['all', 'الكل'], ['listening', 'قيد الاستماع'], ['pdf', 'PDF'], ['docx', 'Word'], ['image', 'صور']].map(([k, l]) =>
+    ...[['all', 'الكل'], ['listening', 'استماع'], ['pdf', 'PDF'], ['docx', 'Word'], ['image', 'صور']].map(([k, l]) =>
       h('button', { class: 'chip' + (S.filter === k ? ' on' : ''), text: l, onclick: () => { S.filter = k; renderLibrary(); } })
     )
   );
@@ -121,12 +136,10 @@ export function renderLibrary() {
 
   const feat = featuredDoc();
   const featEl = feat ? h('div', { class: 'featured' },
-    h('div', { class: 'frow' },
-      h('div', { class: 'fthumb', text: 'مسموع' }),
-      h('div', { class: 'fbody' },
-        h('div', { class: 'ftitle', text: feat.title }),
-        h('div', { class: 'fmeta', text: `${arNum(Math.round((feat.progress?.pct || 0) * 100))}٪ مستمع، باقي ${fmtDuration((feat.seconds || 0) * (1 - (feat.progress?.pct || 0)))}` })
-      )
+    h('div', { class: 'fmark', text: 'متابعة الاستماع' }),
+    h('div', { class: 'fbody' },
+      h('div', { class: 'ftitle', text: feat.title }),
+      h('div', { class: 'fmeta', text: `${arNum(Math.round((feat.progress?.pct || 0) * 100))}٪ مستمع، باقي ${fmtDuration((feat.seconds || 0) * (1 - (feat.progress?.pct || 0)))}` })
     ),
     h('div', { class: 'fplay-row' },
       h('div', { class: 'fbar' }, h('i', { style: { width: Math.max(4, (feat.progress?.pct || 0) * 100) + '%' } })),
