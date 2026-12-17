@@ -59,6 +59,9 @@ export function ico(name, cls = '') {
   s.setAttribute('stroke-linecap', 'round');
   s.setAttribute('stroke-linejoin', 'round');
   s.setAttribute('class', cls);
+  // الأيقونات زخرفية: لا وصف لها، فالنص المجاور يكفي
+  s.setAttribute('aria-hidden', 'true');
+  s.setAttribute('focusable', 'false');
   for (const dd of (Array.isArray(d) ? d : [d])) {
     const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     p.setAttribute('d', dd);

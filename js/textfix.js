@@ -154,11 +154,26 @@ export function estimateSeconds(text, rate = 1) {
 
 export function fmtDuration(sec) {
   sec = Math.max(0, Math.round(sec));
-  if (sec < 60) return `${sec} ث`;
+  if (sec < 60) return `${arNum(sec)} ث`;
   const m = Math.round(sec / 60);
-  if (m < 60) return `${m} د`;
+  if (m < 60) return `${arNum(m)} د`;
   const h = Math.floor(m / 60), mm = m % 60;
-  return mm ? `${h} س ${mm} د` : `${h} س`;
+  return mm ? `${arNum(h)} س ${arNum(mm)} د` : `${arNum(h)} س`;
+}
+
+// رقم عشري بأرقام هندية وفاصلة عربية، مع حذف «٫٠» الزائدة
+export function arDecimal(x, digits = 1) {
+  const v = Number(x) || 0;
+  // الفاصلة العشرية نقطة لاتينية: فاصلة «٫» العربية تنقلب خاناتها في سياق RTL
+  let s = v.toFixed(digits).replace('.0', '');
+  return arNum(s);
+}
+
+// حجم بالميجا: صفر يظهر «٠» بلا كسر
+export function fmtSize(bytes) {
+  const mb = (Number(bytes) || 0) / 1048576;
+  if (mb < 0.05) return '٠ ميجا';
+  return arDecimal(mb, 1) + ' ميجا';
 }
 
 export function arNum(n) {

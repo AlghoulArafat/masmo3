@@ -1,5 +1,8 @@
 // محرك القراءة الصوتية — Web Speech API بأصوات النظام على الجهاز
 import { chunkForSpeech, speakableNumbers, estimateSeconds } from './textfix.js';
+import { synthesize } from './ttscloud.js';
+import { S } from './state.js';
+import { tafqeet } from './tafqit.js';
 
 const synth = window.speechSynthesis;
 // جسر الصوت الأصلي في نسخة الأندرويد (أكثر ثباتًا من Web Speech داخل WebView)
@@ -37,6 +40,25 @@ export class Player {
     this._speaking = false;
     this._cancelled = false;
     this._wordIdx = -1;
+    this._cloudSeq = 0;
+    this._cloudFailed = false;
+    this._cloudAudio = null;
+    this._cloudBusyUntil = 0;
+  }
+
+  // المحرّك الشغّال فعلًا الآن: سحابي أو جهاز، مع سبب الرجوع للجهاز
+  _cloudBusy() { return !!(this._cloudBusyUntil && Date.now() < this._cloudBusyUntil); }
+
+  engineState() {
+    const st = (typeof S !== 'undefined' && S.settings) || {};
+    const bridge = typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function';
+    if (st.cloudOn && bridge) {
+      if (this._cloudBusyUntil && Date.now() < this._cloudBusyUntil) return { kind: 'device', reason: 'busy' };
+      if (this._cloudFailed) return { kind: 'device', reason: 'failed' };
+      const female = (st.cloudVoice || 'Kore') !== 'Alnilam';
+      return { kind: 'cloud', voice: st.cloudVoice || 'Kore', label: 'Gemini — ' + (female ? 'صوت نسائي' : 'صوت رجالي') };
+    }
+    return { kind: 'device' };
   }
 
   get current() { return this.segs[this.i] || null; }
@@ -106,7 +128,7 @@ export class Player {
     const seg = this.current;
     if (!seg) { this.playing = false; this._emit('state', false); this._emit('end'); return; }
     this._cancelled = false;
-    this.chunks = chunkForSpeech(speakableNumbers(seg.text), 170);
+    this.chunks = chunkForSpeech(tafqeet(speakableNumbers(seg.text)), 170);
     this.chunkIdx = 0;
     this._speakChunk();
   }
@@ -128,6 +150,8 @@ export class Player {
       return;
     }
     const text = this.chunks[this.chunkIdx];
+    // المسار السحابي: يُجرَّب أولًا عند تشغيله، وأي فشل يعود لصوت الجهاز بلا توقف
+    if (S.settings.cloudOn && !this._cloudFailed && !this._cloudBusy() && this._cloudTry(text)) return;
     if (NATIVE) {
       const id = 'n' + (++nativeSeq);
       const chunkOffset = this.chunks.slice(0, this.chunkIdx).join(' ').length + (this.chunkIdx ? 1 : 0);
@@ -168,6 +192,51 @@ export class Player {
     };
     this._emit('speaking', text);
     try { synth.speak(u); } catch (err) { this._emit('error', String(err)); }
+  }
+
+  _cloudTry(text) {
+    const run = async () => {
+      const res = await synthesize(text, {
+        provider: S.settings.cloudProvider,
+        key: S.settings.cloudKey,
+        region: S.settings.cloudRegion,
+        voice: S.settings.cloudVoice,
+      });
+      return res.url;
+    };
+    const token = ++this._cloudSeq;
+    run().then((url) => {
+      if (!this.playing || token !== this._cloudSeq) return;
+      if (!url) { this._cloudFailed = true; this._speakChunk(); return; }
+      const a = new Audio(url);
+      this._cloudAudio = a;
+      this._cloudBusyUntil = 0;
+      this._emit('engine');
+      a.onended = () => { if (this.playing && token === this._cloudSeq) { this.chunkIdx++; this._speakChunk(); } };
+      a.onerror = () => { this._cloudFailed = true; this._speakChunk(); };
+      this._emit('speaking', text);
+      a.play().catch(() => { this._cloudFailed = true; this._speakChunk(); });
+    }).catch((err) => {
+      if (token !== this._cloudSeq) return;
+      // 429: الخدمة مشغولة — نقرأ هذا المقطع بصوت الجهاز، ونعيد المحاولة سحابيًا بعد فترة
+      if (err && err.code === 'rate_limited') {
+        const wait = Math.max(30000, (err.retryAfter || 0) * 1000);
+        clearTimeout(this._cloudRetry);
+        this._cloudBusyUntil = Date.now() + wait;
+        this._emit('engine');
+        this._cloudRetry = setTimeout(() => {
+          this._cloudFailed = false;
+          this._cloudBusyUntil = 0;
+          this._emit('engine');
+        }, wait);
+        this._speakChunk();
+        return;
+      }
+      this._cloudFailed = true;
+      this._emit('engine');
+      this._speakChunk();
+    });
+    return true;
   }
 
   // ---- مؤقت النوم ----
@@ -233,6 +302,7 @@ export function openTtsSettings() {
 
 // ينطق جملة واحدة بنفس المحرك المستخدم في القراءة (اختبار حقيقي)
 export function speakSample(text, onDone) {
+  text = tafqeet(speakableNumbers(text));
   if (NATIVE && NATIVE.isReady && NATIVE.isReady()) {
     const id = 't' + (++nativeSeq);
     let done = false;

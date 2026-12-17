@@ -1,6 +1,7 @@
 // استيراد الملفات: PDF وWord والصور — كل التحليل على الجهاز
-import { repairArabic, splitSentences, arabicRatio } from './textfix.js';
+import { repairArabic, splitSentences, arabicRatio, arNum } from './textfix.js';
 import { buildDoc, blockSegments } from './order.js';
+import { repairPdfText, dropRunningHeads } from './pdftext.js';
 import { ocrImage } from './ocr.js';
 
 let pdfjsP = null;
@@ -19,7 +20,7 @@ const MARK_RE = /^[\u064B-\u0652\u0670\u0653-\u0655\u06D6-\u06ED\u0656-\u065F]+$
 const isMark = s => MARK_RE.test(s);
 
 // ============ PDF ============
-export async function parsePdf(arrayBuffer, { onProgress = () => {} } = {}) {
+export async function parsePdf(arrayBuffer, { onProgress = () => {}, rawText = false } = {}) {
   const lib = await pdfjs();
   const task = lib.getDocument({ data: arrayBuffer, isEvalSupported: false, useSystemFonts: true });
   const pdf = await task.promise;
@@ -29,7 +30,7 @@ export async function parsePdf(arrayBuffer, { onProgress = () => {} } = {}) {
   const OCR_CAP = 15;
 
   for (let p = 1; p <= pdf.numPages; p++) {
-    onProgress(Math.round(((p - 1) / pdf.numPages) * 85), `تحليل الصفحة ${p} من ${pdf.numPages}`);
+    onProgress(Math.round(((p - 1) / pdf.numPages) * 85), `تحليل الصفحة ${arNum(p)} من ${arNum(pdf.numPages)}`);
     const page = await pdf.getPage(p);
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
@@ -71,7 +72,7 @@ export async function parsePdf(arrayBuffer, { onProgress = () => {} } = {}) {
       // صفحة بلا طبقة نص (سكان) → OCR على الجهاز
       stats.scannedPages++;
       ocrPages.push(p);
-      onProgress(Math.round(((p - 0.4) / pdf.numPages) * 85), `صفحة ${p} مصوّرة — قراءة بصرية على الجهاز`);
+      onProgress(Math.round(((p - 0.4) / pdf.numPages) * 85), `صفحة ${arNum(p)} مصوّرة — قراءة بصرية على الجهاز`);
       try {
         const r = await renderAndOcr(page, vp);
         if (r.ocr.lines.length) pages.push(ocrToPage(r, vp));
@@ -87,7 +88,12 @@ export async function parsePdf(arrayBuffer, { onProgress = () => {} } = {}) {
   }
 
   onProgress(90, 'ترتيب القراءة');
-  const blocks = buildDoc(pages, { skipRunningHeads: true });
+  let blocks = buildDoc(pages, { skipRunningHeads: true });
+  // إصلاح نص PDF: لام-ألف مكسورة، حروف مبتورة، أرقام ملتصقة، رؤوس متكررة
+  if (!rawText) {
+    blocks = blocks.map(b => (b.text ? { ...b, text: repairPdfText(b.text) } : b));
+    blocks = dropRunningHeads(blocks);
+  }
   onProgress(100, 'تم');
   return { blocks, pages: pdf.numPages, stats };
 }

@@ -2,7 +2,8 @@
 import { S, saveSetting, applyTheme, APP_VERSION } from './state.js';
 import { h, ico, toast, sheet, closeSheet, confirmSheet } from './ui.js';
 import { listVoices, pickVoice, onVoicesReady, speakSample, arabicVoiceState, openTtsSettings, engineInfo, engineLabel } from './tts.js';
-import { arNum, fmtDuration } from './textfix.js';
+import { arNum, arDecimal, fmtSize, fmtDuration } from './textfix.js';
+import { usageState, CLOUD_VOICES } from './ttscloud.js';
 import { db } from './db.js';
 
 const view = () => document.getElementById('view');
@@ -71,15 +72,63 @@ export function renderSettings() {
     h('button', { class: 'btn plain', onclick: refreshVoices }, ico('spark'), h('span', { text: 'تحديث الأصوات' }))
   ));
 
+  // ---------- الصوت السحابي (في نسخة الأندرويد فقط) ----------
+  const cloudBridge = typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function';
+  if (cloudBridge) {
+    v.append(h('div', { class: 'set-h', text: 'الصوت السحابي' }));
+    const cloudCard = h('div', { class: 'set-card' });
+    const stateLine = h('div', { class: 'rs', text: '' });
+    const renderState = () => {
+      stateLine.textContent = S.settings.cloudOn
+        ? 'يُستخدم الصوت السحابي للقراءة. صوت الجهاز يبقى متاحًا عند انقطاع الاتصال.'
+        : 'الصوت السحابي متوقف. التطبيق يقرأ بصوت الجهاز.';
+    };
+    cloudCard.append(h('div', { class: 'row' },
+      h('div', {}, h('div', { class: 'rl', text: 'استخدام الصوت السحابي' }), stateLine),
+      h('button', { class: 'btn plain', onclick: async () => {
+        S.settings.cloudOn = !S.settings.cloudOn;
+        await saveSetting('cloudOn', S.settings.cloudOn);
+        renderState();
+        renderSettings();
+      } }, h('span', { text: S.settings.cloudOn ? 'إيقاف' : 'تشغيل' }))));
+
+    // مفتاح Gemini والصوت
+    const keyIn = h('input', { type: 'password', placeholder: 'مفتاح Gemini', value: S.settings.cloudKey || '', onchange: async (e) => { await saveSetting('cloudKey', e.target.value.trim()); } });
+    cloudCard.append(h('div', { class: 'row', style: { display: 'block' } },
+      h('div', { class: 'rl', text: 'بيانات Gemini' }),
+      h('div', { class: 'rs', text: 'يُحفظ المفتاح على هذا الجهاز فقط ولا يُرسل إلى أي جهة غير Google.' }),
+      keyIn));
+    // الصوتان: نسائي (Kore) ورجالي (Alnilam)
+    const voiceRow = h('div', { class: 'row', style: { display: 'block' } },
+      h('div', { class: 'rl', text: 'الصوت' }),
+      h('div', { class: 'presets' }, ...CLOUD_VOICES.map((v) => h('button', {
+        class: S.settings.cloudVoice === v.id ? 'on' : '',
+        onclick: async () => {
+          S.settings.cloudVoice = v.id;
+          await saveSetting('cloudVoice', v.id);
+          renderSettings();
+        },
+      }, v.label))));
+    cloudCard.append(voiceRow);
+    v.append(cloudCard);
+
+    // سطر معلوماتي عن الاستهلاك (بلا حد ولا منع)
+    const infoRow = h('div', { class: 'note-plain', text: '…' });
+    v.append(infoRow);
+    usageState().then(u => {
+      infoRow.textContent = 'الاستخدام هذا الشهر: ' + arNum(u.used) + ' حرفًا. الرقم معلوماتي فقط ولا يمنع القراءة.';
+    }).catch(() => { infoRow.textContent = ''; });
+  }
+
   // ---------- السرعة ----------
   const rate = S.player.rate || S.settings.rate || 1;
   v.append(h('div', { class: 'set-h', text: 'سرعة القراءة' }));
-  const rateVal = h('b', { text: '×' + rate.toFixed(1).replace('.0', '') });
+  const rateVal = h('b', { text: '×' + arDecimal(rate, 1) });
   const slider = h('input', {
     type: 'range', min: '0.5', max: '2', step: '0.1', value: String(rate),
     oninput: (e) => {
       const r = +e.target.value;
-      rateVal.textContent = '×' + r.toFixed(1).replace('.0', '');
+      rateVal.textContent = '×' + arDecimal(r, 1);
       S.player.setRate(r);
       saveSetting('rate', r);
     },
@@ -117,12 +166,18 @@ export function renderSettings() {
   const c2 = h('div', { class: 'set-card' });
   const toggle = (key, title, sub) => {
     const on = !!S.settings[key];
-    const sw = h('div', { class: 'switch' + (on ? ' on' : '') });
-    const row = h('div', { class: 'row', onclick: () => {
+    const sw = h('div', { class: 'switch' + (on ? ' on' : ''), 'aria-hidden': 'true' });
+    const flip = () => {
       const now = !S.settings[key];
       saveSetting(key, now);
       sw.classList.toggle('on', now);
-    } }, h('div', {}, h('div', { class: 'rl', text: title }), h('div', { class: 'rs', text: sub })), sw);
+      row.setAttribute('aria-checked', String(now));
+    };
+    const row = h('div', {
+      class: 'row', role: 'switch', 'aria-checked': String(on), tabindex: '0',
+      onclick: flip,
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } },
+    }, h('div', {}, h('div', { class: 'rl', text: title }), h('div', { class: 'rs', text: sub })), sw);
     c2.append(row);
   };
   toggle('descImages', 'وصف الصور والأشكال', 'يتقال وصف قصير قبل قراءة التعليق');
@@ -169,7 +224,7 @@ export function renderSettings() {
 
   navigator.storage?.estimate?.().then(est => {
     const el = document.getElementById('store-size');
-    if (el && est.usage) el.textContent = `${arNum(S.docs.length)} مستند، ${(est.usage / 1048576).toFixed(1)} ميجا`;
+    if (el) el.textContent = `${arNum(S.docs.length)} مستند، ${fmtSize(est.usage || 0)}`;
   }).catch(() => {});
 }
 

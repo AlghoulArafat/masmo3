@@ -2,7 +2,9 @@
 import { db } from './db.js';
 import { S, saveSetting } from './state.js';
 import { h, ico, toast, sheet, closeSheet } from './ui.js';
-import { fmtDuration, arNum, splitSentences, estimateSeconds } from './textfix.js';
+import { fmtDuration, arNum, arDecimal, splitSentences, estimateSeconds, speakableNumbers } from './textfix.js';
+import { tafqeet } from './tafqit.js';
+import { splitForCloud, prepareManifest, estimateBytes, nextMissing, synthesize } from './ttscloud.js';
 import { totalSeconds, listVoices, pickVoice } from './tts.js';
 import { saveProgress, deleteDoc } from './app.js';
 
@@ -68,12 +70,15 @@ export async function renderReader(id, tab = 'content') {
   v.append(
     h('div', { class: 'rdr-head' },
     h('div', { class: 'rdr-top' },
-      h('button', { class: 'iconbtn ghost', onclick: () => { S.player.stop(); location.hash = '#/library'; }, 'aria-label': 'رجوع' }, ico('back')),
+      h('button', { class: 'iconbtn ghost', onclick: () => { S.player.stop(); location.hash = '#/library'; }, 'aria-label': 'رجوع إلى المكتبة' }, ico('back')),
       h('div', { class: 'rt' },
         h('h2', { text: doc.title }),
         h('div', { class: 'sub', id: 'rdr-sub', text: subLine() })
       ),
-      h('div', { class: 'pct', id: 'rdr-pct', text: arNum(Math.round((S.curSeg / Math.max(1, S.segs.length - 1)) * 100)) + '٪' })
+      h('div', { class: 'pct', id: 'rdr-pct', text: arNum(Math.round((S.curSeg / Math.max(1, S.segs.length - 1)) * 100)) + '٪' }),
+      (typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function')
+        ? h('button', { class: 'iconbtn ghost', 'aria-label': 'تحضير الصوت دون اتصال', onclick: () => prefetchDoc() }, ico('download'))
+        : null
     ),
     h('div', { class: 'pbar' }, h('i', { id: 'rdr-bar', style: { width: pctOf(S.curSeg) + '%' } }))
     ),
@@ -89,6 +94,64 @@ export async function renderReader(id, tab = 'content') {
   renderPlayerBar();
   wireOnce();
   setTimeout(() => scrollToSeg(S.curSeg, false), 30);
+}
+
+// تحضير الصوت السحابي للمستند كاملًا مع الاستكمال بعد الانقطاع
+let prefetching = false;
+export async function prefetchDoc() {
+  if (prefetching) { toast('التحضير قيد التنفيذ بالفعل'); return; }
+  const doc = S.doc;
+  if (!doc) return;
+  if (!S.settings.cloudOn) { toast('شغّل الصوت السحابي أولًا من الإعدادات'); return; }
+  const text = tafqeet(speakableNumbers(S.segs.map(x => x.text).join(' ')));
+  const chunks = splitForCloud(text);
+  const totalChars = chunks.reduce((a, c) => a + c.length, 0);
+  const sizeMb = (estimateBytes(totalChars) / 1048576).toFixed(1);
+  const go = await new Promise(res => confirmSheet(
+    'تحضير الصوت',
+    `سيتم تحويل ${arNum(chunks.length)} مقطعًا، والحجم المتوقع نحو ${arNum(sizeMb)} ميجابايت. يمكنك الإلغاء في أي وقت، ويُستكمل من آخر مقطع عند العودة.`,
+    'ابدأ', () => res(true)));
+  if (!go) return;
+  prefetching = true;
+  const manifest = await prepareManifest(doc.id, text);
+  let i = nextMissing(manifest, manifest.total);
+  let cancelled = false;
+  toast(`جارٍ التحضير ${arNum(i)} من ${arNum(manifest.total)}`);
+  try {
+    for (; i < manifest.total; i++) {
+      if (cancelled) break;
+      const part = manifest.parts[i];
+      if (part.done) continue;
+      let ok = false;
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        try {
+          const res = await synthesize(part.text, {
+            provider: S.settings.cloudProvider,
+            key: S.settings.cloudKey,
+            region: S.settings.cloudRegion,
+            voice: S.settings.cloudVoice,
+            blobId: 'd' + doc.id + '-' + i,
+          });
+          part.done = true;
+          part.fileName = res.fileName;
+          await db.put('meta', manifest);
+          ok = true;
+        } catch (err) {
+          if (err.message === 'rate_limited') {
+            const wait = Math.max(err.retryAfter ? err.retryAfter * 1000 : 0, [2000, 6000, 18000][attempt]);
+            toast('الخدمة مشغولة الآن، تُعاد المحاولة بعد قليل');
+            await new Promise(r => setTimeout(r, wait));
+            continue;
+          }
+          await new Promise(r => setTimeout(r, [2000, 6000, 18000][attempt]));
+        }
+      }
+      if (!ok && !cancelled) { toast('تعذّر تحضير مقطع. سيُستكمل لاحقًا من نفس الموضع.'); break; }
+    }
+  } finally {
+    prefetching = false;
+    if (!cancelled && i >= manifest.total) toast('تم تحضير الصوت كاملًا لهذا المستند');
+  }
 }
 
 function pctOf(gi) { return (gi / Math.max(1, S.segs.length - 1)) * 100; }
@@ -184,11 +247,11 @@ function tableEl(b) {
 function imageEl(b) {
   const wrap = h('div', { class: 'fig', onclick: () => openElement(b.idx) });
   if (b.imageId) {
-    const img = h('img', { alt: b.desc || 'صورة' });
+    const img = h('img', { alt: '' });
     fillImage(img, b.imageId, b.src);
     wrap.append(img);
   } else if (b.src) {
-    wrap.append(h('img', { src: b.src, alt: b.desc || 'صورة' }));
+    wrap.append(h('img', { src: b.src, alt: '' }));
   } else {
     wrap.append(h('div', { class: 'fi' }, ico('image')));
   }
@@ -254,26 +317,37 @@ function renderPage(root) {
 }
 
 // ---------------- شريط المشغّل ----------------
+// اللافتة تعكس المحرّك الشغّال فعلًا، لا الصوت المختار فقط
+function engineLabel() {
+  const p = S.player;
+  const st = (p && p.engineState) ? p.engineState() : { kind: 'device' };
+  if (st.kind === 'cloud') return st.label;
+  const dev = ((S.settings && S.settings.voice) || (p && p.voice && p.voice.name) || 'صوت الجهاز') + '، عربي';
+  if (st.reason === 'busy') return dev + ' — الخدمة مشغولة مؤقتًا';
+  if (st.reason === 'failed') return dev + ' — تعذّر الوصول إلى الصوت السحابي';
+  return dev;
+}
+
 function renderPlayerBar() {
   document.querySelectorAll('.player').forEach(e => e.remove());
   const p = S.player;
-  const v = S.settings.voice || (p.voice && p.voice.name) || 'صوت النظام';
+  const v = engineLabel();
   const rateTxt = rateLabel(p.rate);
   const bar = h('div', { class: 'player' + (p.playing ? '' : ' paused') },
     h('div', { class: 'ptop' },
       h('div', { class: 'who' },
         h('div', { class: 'spk' }, ico('volume')),
-        h('span', { text: v + '، عربي' })
+        h('span', { id: 'eng-line', text: v })
       ),
       h('div', { id: 'sleep-left', text: sleepLabel() })
     ),
     h('div', { class: 'pbar' }, h('i', { id: 'seg-bar', style: { width: pctOf(S.curSeg) + '%' } })),
     h('div', { class: 'pctrl' },
       h('button', { class: 'spd', id: 'rate-btn', text: rateTxt, onclick: cycleRate }),
-      h('button', { class: 'sk', onclick: () => S.player.prev(), 'aria-label': 'السابق' }, ico('prev')),
-      h('button', { class: 'pp', id: 'pp-btn', onclick: () => togglePlay(), 'aria-label': 'تشغيل' }, ico('pause')),
-      h('button', { class: 'sk', onclick: () => S.player.next(), 'aria-label': 'التالي' }, ico('next')),
-      h('button', { class: 'sk', onclick: jumpNextHeading, 'aria-label': 'تخطي' }, ico('skip'))
+      h('button', { class: 'sk', onclick: () => S.player.prev(), 'aria-label': 'المقطع السابق' }, ico('prev')),
+      h('button', { class: 'pp', id: 'pp-btn', onclick: () => togglePlay(), 'aria-label': 'تشغيل القراءة' }, ico('pause')),
+      h('button', { class: 'sk', onclick: () => S.player.next(), 'aria-label': 'المقطع التالي' }, ico('next')),
+      h('button', { class: 'sk', onclick: jumpNextHeading, 'aria-label': 'تخطي إلى العنوان التالي' }, ico('skip'))
     )
   );
   document.getElementById('app').append(bar);
@@ -281,7 +355,7 @@ function renderPlayerBar() {
 }
 
 export function rateLabel(r) {
-  const s = r.toFixed(1).replace('.0', '');
+  const s = arDecimal(r, 1);
   return '×' + String(s).replace('.', '٫').replace(/[0-9]/g, d => '٠١٢٣٤٥٦٧٨٩'[+d]);
 }
 
@@ -296,7 +370,7 @@ function updatePlayIcon() {
   if (!btn) return;
   btn.innerHTML = '';
   btn.append(ico(S.player.playing ? 'pause' : 'play'));
-  btn.setAttribute('aria-label', S.player.playing ? 'إيقاف مؤقت' : 'تشغيل');
+  btn.setAttribute('aria-label', S.player.playing ? 'إيقاف القراءة مؤقتًا' : 'تشغيل القراءة');
 }
 
 function togglePlay() {
@@ -369,8 +443,12 @@ function wireOnce() {
     if (sl) sl.textContent = sleepLabel();
   });
   window.addEventListener('voices', () => {
-    const sl = document.querySelector('.player .who span');
-    if (sl && S.player.voice) sl.textContent = S.player.voice.name + '، عربي';
+    const sl = document.getElementById('eng-line');
+    if (sl) sl.textContent = engineLabel();
+  });
+  window.addEventListener('engine', () => {
+    const sl = document.getElementById('eng-line');
+    if (sl) sl.textContent = engineLabel();
   });
   let userScrollT = null;
   window.addEventListener('touchstart', () => { autoScroll = false; clearTimeout(userScrollT); userScrollT = setTimeout(() => (autoScroll = true), 6000); }, { passive: true });
@@ -391,12 +469,12 @@ export async function renderElement(docId, blockIdx) {
   v.innerHTML = '';
 
   const head = h('div', { class: 'rdr-top' },
-    h('button', { class: 'iconbtn ghost', onclick: () => (location.hash = `#/reader/${docId}?tab=elements`), 'aria-label': 'رجوع' }, ico('back')),
+    h('button', { class: 'iconbtn ghost', onclick: () => (location.hash = `#/reader/${docId}?tab=elements`), 'aria-label': 'رجوع إلى العناصر' }, ico('back')),
     h('div', { class: 'rt' },
       h('h2', { text: isTable ? 'الجدول' : 'وصف العنصر' }),
       h('div', { class: 'sub', text: `صفحة ${arNum(b.page || 1)}، العنصر ${arNum(elNo)} من ${arNum(totalEl)}` })
     ),
-    h('button', { class: 'iconbtn ghost', onclick: () => readElement(b), 'aria-label': 'اقرأ' }, ico('volume'))
+    h('button', { class: 'iconbtn ghost', onclick: () => readElement(b), 'aria-label': 'قراءة وصف العنصر' }, ico('volume'))
   );
   v.append(head);
 
@@ -407,7 +485,7 @@ export async function renderElement(docId, blockIdx) {
     card.append(tableEl(b));
   } else {
     if (b.imageId || b.src) {
-      const img = h('img', { alt: 'العنصر', style: { width: '100%', borderRadius: '12px', marginBottom: '10px' } });
+      const img = h('img', { alt: '', style: { width: '100%', borderRadius: '12px', marginBottom: '10px' } });
       fillImage(img, b.imageId, b.src);
       card.append(img);
     }

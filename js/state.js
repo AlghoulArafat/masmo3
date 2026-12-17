@@ -1,7 +1,7 @@
 // الحالة العامة والإعدادات
 import { db } from './db.js';
 
-export const APP_VERSION = '1.0.6 (7)';
+export const APP_VERSION = '1.0.9 (10)';
 
 export const S = {
   docs: [],
@@ -29,6 +29,11 @@ export const DEFAULTS = {
   tashkeel: false,
   skipRunning: true,
   autoScroll: true,
+  cloudOn: false,
+  cloudProvider: 'gemini',
+  cloudKey: '',
+  cloudRegion: '',
+  cloudVoice: 'Kore',
 };
 
 export async function loadSettings() {

@@ -32,6 +32,7 @@ export async function boot() {
     error: (e) => toast(e === 'not-allowed' ? 'منع المتصفح تشغيل الصوت. اضغط زر التشغيل.' : 'تعذّر تشغيل الصوت'),
     sleep: () => { toast('توقف الصوت حسب مؤقت النوم'); window.dispatchEvent(new CustomEvent('playsleep')); },
     sleepTick: (s) => window.dispatchEvent(new CustomEvent('sleeptick', { detail: s })),
+    engine: () => window.dispatchEvent(new CustomEvent('engine')),
   });
 
   onVoicesReady((vs) => {
@@ -126,6 +127,16 @@ function filteredDocs() {
   return d;
 }
 
+export function docCountLine(n) {
+  n = Number(n) || 0;
+  if (n === 0) return 'لا توجد مستندات على الجهاز';
+  if (n === 1) return 'مستند واحد على الجهاز';
+  if (n === 2) return 'مستندان على الجهاز';
+  if (n >= 3 && n <= 10) return `${arNum(n)} مستندات على الجهاز`;
+  if (n >= 11 && n <= 99) return `${arNum(n)} مستندًا على الجهاز`;
+  return `${arNum(n)} مستند على الجهاز`;
+}
+
 export function renderLibrary() {
   S.view = 'library';
   document.querySelectorAll('.player').forEach(e => e.remove());
@@ -185,7 +196,7 @@ export function renderLibrary() {
       h('div', { class: 'avatar', text: 'م' }),
       h('div', { class: 'titles' },
         h('h1', { text: 'مكتبتي' }),
-        h('div', { class: 'sub' }, h('span', { text: `${arNum(total)} مستند، كلها محفوظة على الجهاز` }), h('i', { class: 'dot' }))
+        h('div', { class: 'sub' }, h('span', { text: docCountLine(total) }), h('i', { class: 'dot' }))
       )
     ),
     h('div', { class: 'search' }, ico('search', 'si'), searchInput),
