@@ -1,6 +1,8 @@
 // الحالة العامة والإعدادات
 import { db } from './db.js';
 
+export const APP_VERSION = '1.0.3 (4)';
+
 export const S = {
   docs: [],
   settings: {},

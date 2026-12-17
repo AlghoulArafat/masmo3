@@ -11,6 +11,12 @@ if (typeof window !== 'undefined') {
     const rec = nativePending.get(id);
     if (!rec) return;
     if (type === 'range' && rec.onWord) rec.onWord(value);
+    if (type === 'nolanguage') {
+      nativePending.delete(id);
+      if (rec.onEnd) rec.onEnd();
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('tts-nolanguage'));
+      return;
+    }
     if (type === 'end') { nativePending.delete(id); rec.onEnd(); }
     if (type === 'error') { nativePending.delete(id); rec.onEnd(); }
   };
@@ -187,6 +193,44 @@ export class Player {
 }
 
 // ---- الأصوات ----
+// 1 = في صوت عربي على الجهاز، 0 = مفيش، -1 = مش معروف
+export function arabicVoiceState() {
+  try {
+    if (NATIVE && NATIVE.arabicAvailable) return NATIVE.arabicAvailable();
+  } catch (e) {}
+  const vs = listVoices();
+  if (vs.some(v => v.ar)) return 1;
+  return -1;
+}
+
+export function openTtsSettings() {
+  try { if (NATIVE && NATIVE.openSettings) { NATIVE.openSettings(); return true; } } catch (e) {}
+  return false;
+}
+
+// ينطق جملة واحدة بنفس المحرك المستخدم في القراءة (اختبار حقيقي)
+export function speakSample(text, onDone) {
+  if (NATIVE && NATIVE.isReady && NATIVE.isReady()) {
+    const id = 't' + (++nativeSeq);
+    let done = false;
+    const finish = () => { if (!done) { done = true; if (onDone) onDone(); } };
+    nativePending.set(id, { onEnd: finish, onWord: null });
+    setTimeout(finish, 12000);
+    try { NATIVE.speak(text, 1, 'ar', id); } catch (e) { finish(); }
+    return 'native';
+  }
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ar-EG';
+    u.rate = 1;
+    u.onend = () => onDone && onDone();
+    u.onerror = () => onDone && onDone();
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+    return 'web';
+  } catch (e) { onDone && onDone(); return 'none'; }
+}
+
 export function listVoices() {
   if (NATIVE && NATIVE.isReady && NATIVE.isReady()) {
     try {

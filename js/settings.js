@@ -1,7 +1,7 @@
 // الإعدادات: الأصوات والقراءة والمظهر
-import { S, saveSetting, applyTheme } from './state.js';
+import { S, saveSetting, applyTheme, APP_VERSION } from './state.js';
 import { h, ico, toast, sheet, closeSheet, confirmSheet } from './ui.js';
-import { listVoices, pickVoice, onVoicesReady } from './tts.js';
+import { listVoices, pickVoice, onVoicesReady, speakSample, arabicVoiceState, openTtsSettings } from './tts.js';
 import { arNum, fmtDuration } from './textfix.js';
 import { db } from './db.js';
 
@@ -30,6 +30,14 @@ export function renderSettings() {
 
   // ---------- الصوت ----------
   v.append(h('div', { class: 'set-h', text: 'الصوت' }));
+  if (arabicVoiceState() === 0) {
+    v.append(h('div', { class: 'set-card', style: { padding: '12px 14px', border: '1px solid #E8B4A0' } },
+      h('div', { class: 'rl', style: { color: '#A3402A' }, text: 'جهازك مفيهوش صوت عربي مثبّت' }),
+      h('div', { class: 'rs', style: { marginTop: '4px' }, text: 'التطبيق بيقرا بالصوت المثبّت في النظام. نزّل صوت عربي (Google TTS أو أي محرّك فيه عربي) وبعدها اضغط «تحديث الأصوات».' }),
+      h('button', { class: 'btn plain', style: { marginTop: '10px' }, onclick: () => { if (!openTtsSettings()) toast('افتح إعدادات النظام ثم اللغة والإدخال ثم تحويل النص إلى كلام'); } },
+        ico('gear'), h('span', { text: 'افتح إعدادات الصوت في النظام' }))
+    ));
+  }
   const voices = S.voices.length ? S.voices : listVoices();
   const cur = S.settings.voice || (S.player.voice && S.player.voice.name) || '';
   const vcard = h('div', { class: 'set-card' });
@@ -42,7 +50,9 @@ export function renderSettings() {
       h('div', { class: 'vb' }, ico('speaker')),
       h('div', { class: 'vt' },
         h('div', { class: 'vn', text: vo.name }),
-        h('div', { class: 'vd', text: vo.isDefault ? 'الصوت العربي المثبّت على الجهاز · بدون تحميل' : `${vo.ar ? 'عربي' : vo.lang} · ${vo.local ? 'على الجهاز' : 'يحتاج تحميل'}` })),
+        h('div', { class: 'vd', text: vo.isDefault
+          ? (arabicVoiceState() === 0 ? 'صوت النظام الحالي — مفيش عربي مثبّت' : 'الصوت العربي المثبّت على الجهاز · بدون تحميل')
+          : `${vo.ar ? 'عربي' : vo.lang} · ${vo.local ? 'على الجهاز' : 'يحتاج تحميل'}` })),
       h('div', { class: 'vsz', text: vo.isDefault ? 'افتراضي' : vo.ar ? 'عربي' : vo.lang.split('-')[0] })
     ));
   }
@@ -142,7 +152,8 @@ export function renderSettings() {
   // ---------- عن التطبيق ----------
   v.append(h('div', { class: 'set-h', text: 'عن التطبيق' }));
   const info = h('div', { class: 'set-card' });
-  info.append(h('div', { class: 'row' }, h('div', {}, h('div', { class: 'rl', text: 'مسموع' }), h('div', { class: 'rs', text: 'الإصدار ١.٠ — قارئ بالصوت يشتغل أوفلاين' }))));
+  info.append(h('div', { class: 'row' }, h('div', {}, h('div', { class: 'rl', text: 'مسموع' }), h('div', { class: 'rs', text: 'الإصدار ' + arNum(APP_VERSION) + ' — قارئ بالصوت يشتغل أوفلاين' }))));
+  info.append(h('div', { class: 'row' }, h('div', {}, h('div', { class: 'rl', text: 'طُوّر بواسطة عرفات الغول' }), h('div', { class: 'rs', text: 'فكرة وتصميم ومتابعة' }))));
   const storeRow = h('div', { class: 'row' }, h('div', {}, h('div', { class: 'rl', text: 'المكتبة على الجهاز' }), h('div', { class: 'rs', id: 'store-size', text: '…' })));
   info.append(storeRow);
   info.append(h('div', { class: 'row', onclick: () => confirmSheet('مسح كل البيانات', 'هتتحذف كل المستندات ومواضع الاستماع من الجهاز. مش ممكن نرجّعها.', 'امسح', clearAll) },
@@ -171,19 +182,21 @@ function selectVoice(vo) {
 }
 
 function refreshVoices() {
-  onVoicesReady((vs) => { S.voices = vs; renderSettings(); });
-  toast('اتحدّثت قائمة الأصوات');
+  const before = S.voices.filter(v => v.ar).length;
+  onVoicesReady((vs) => {
+    S.voices = vs;
+    const ar = vs.filter(v => v.ar);
+    renderSettings();
+    if (!ar.length) toast('مفيش أصوات عربية على الجهاز — لازم تنزّل صوت عربي من إعدادات النظام');
+    else toast('اتلقى ' + arNum(ar.length) + ' صوت عربي' + (ar.length === before ? ' (نفس العدد السابق)' : ''));
+  });
 }
 
 function testVoice() {
-  try {
-    const u = new SpeechSynthesisUtterance('ده اختبار لصوت القراءة في تطبيق مسموع. لو سمعت الجملة بوضوح، الصوت جاهز.');
-    u.lang = S.player.voice?.lang || 'ar-EG';
-    if (S.player.voice) u.voice = S.player.voice;
-    u.rate = S.player.rate || 1;
-    speechSynthesis.cancel();
-    speechSynthesis.speak(u);
-  } catch (e) { toast('تعذّر تشغيل الصوت'); }
+  const txt = 'اختبار لصوت القراءة في تطبيق مسموع. لو سمعت الجملة بوضوح، الصوت جاهز.';
+  const engine = speakSample(txt, () => {});
+  if (engine === 'none') { toast('تعذّر تشغيل الصوت على هذا الجهاز'); return; }
+  toast(engine === 'native' ? 'بيتكلم بمحرّك الصوت على الجهاز…' : 'بيتكلم بمحرّك المتصفح…');
 }
 
 async function clearAll() {

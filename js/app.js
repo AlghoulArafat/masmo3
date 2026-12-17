@@ -4,7 +4,7 @@ import { S, loadSettings, saveSetting, applyTheme } from './state.js';
 import { h, ico, toast, sheet, closeSheet, fileInput, confirmSheet } from './ui.js';
 import { detectKind, parseFile } from './parse.js';
 import { blockSegments } from './order.js';
-import { Player, onVoicesReady, pickVoice, totalSeconds } from './tts.js';
+import { Player, onVoicesReady, pickVoice, totalSeconds, openTtsSettings } from './tts.js';
 import { fmtRelative, fmtDuration, arNum, normSearch } from './textfix.js';
 import { renderReader, renderElement } from './reader.js';
 import { renderSettings } from './settings.js';
@@ -43,9 +43,24 @@ export async function boot() {
   S.player.setRate(S.settings.rate || 1);
 
   window.addEventListener('hashchange', route);
+  window.addEventListener('tts-nolanguage', () => {
+    S.player.stop();
+    toast('جهازك مفيهوش صوت عربي مثبّت');
+    sheet(h('div', {},
+      h('h3', { text: 'مفيش صوت عربي على الجهاز' }),
+      h('div', { class: 'sd', text: 'مسموع بيقرا بالصوت المثبّت في النظام. لو مفيش صوت عربي، الحروف مش هتتقرا (الأرقام بس هتتقرا بلغة الجهاز).' }),
+      h('div', { class: 'note' }, ico('speaker'), h('span', { text: 'الحل: نزّل صوت عربي من إعدادات النظام (Google TTS أو أي محرّك فيه عربي)، وبعدها ارجع للإعدادات واضغط «تحديث الأصوات».' })),
+      h('div', { class: 'btnrow' },
+        h('button', { class: 'btn plain', onclick: closeSheet, text: 'تمام' }),
+        h('button', { class: 'btn primary', onclick: () => { if (!openTtsSettings()) toast('إعدادات النظام ثم اللغة والإدخال ثم تحويل النص إلى كلام'); }, text: 'افتح إعدادات الصوت' })
+      )
+    ));
+  });
   S.ready = true;
   route();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  // داخل نسخة الأندرويد مفيش service worker (الملفات محلية أصلًا)
+  const isNativeApp = !!window.AndroidTTS;
+  if (!isNativeApp && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').then(async () => {
       try {
         const reg = await navigator.serviceWorker.ready;

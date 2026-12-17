@@ -255,3 +255,6 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;heigh
 .view.reader{padding-bottom:calc(var(--tab-h) + 122px)}
 .doc .arr{color:var(--muted)}
 .elcard .arr{color:var(--muted)}
+
+.set-card .btn{padding:9px 10px;font-size:12.5px;flex:0 0 auto}
+.set-card .btn svg{width:17px;height:17px}
