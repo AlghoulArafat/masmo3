@@ -190,3 +190,25 @@ export function fmtRelative(ts) {
   if (d < 30) return `${arNum(d)} ي`;
   return `${arNum(Math.floor(d / 30))} ش`;
 }
+
+// جمع عربي مبسّط: واحد، مثنى، جمع قلة (٣–١٠)، تمييز مفرد (١١+)
+export function pluralAr(n, forms) {
+  const c = Math.abs(Number(n) || 0);
+  if (c === 1) return forms.one;
+  if (c === 2) return forms.two;
+  if (c >= 3 && c <= 10) return arNum(c) + ' ' + forms.few;
+  return arNum(c) + ' ' + forms.many;
+}
+
+export const DOC_FORMS = { one: 'مستند واحد', two: 'مستندان', few: 'مستندات', many: 'مستندًا' };
+export const PICK_FORMS = { one: 'مستند واحد محدد', two: 'مستندان محددان', few: 'مستندات محددة', many: 'مستندًا محددًا' };
+export const PAGE_FORMS = { one: 'صفحة واحدة', two: 'صفحتان', few: 'صفحات', many: 'صفحة' };
+export const ELEM_FORMS = { one: 'عنصر واحد', two: 'عنصران', few: 'عناصر', many: 'عنصرًا' };
+export const ELEM_DESC_FORMS = { one: 'عنصر وصفي واحد', two: 'عنصران وصفيان', few: 'عناصر وصفية', many: 'عنصرًا وصفيًا' };
+export const SCAN_FORMS = { one: 'صفحة ممسوحة', two: 'صفحتان ممسوحتان', few: 'صفحات ممسوحة', many: 'صفحة ممسوحة' };
+export const MIN_FORMS = { one: 'دقيقة واحدة', two: 'دقيقتين', few: 'دقائق', many: 'دقيقة' };
+export const CHAR_FORMS = { one: 'حرف واحد', two: 'حرفان', few: 'أحرف', many: 'حرفًا' };
+export const VOICE_FORMS = { one: 'صوت عربي واحد', two: 'صوتان عربيان', few: 'أصوات عربية', many: 'صوتًا عربيًا' };
+export const ROW_FORMS = { one: 'صف واحد', two: 'صفان', few: 'صفوف', many: 'صفًا' };
+export const COL_FORMS = { one: 'عمود واحد', two: 'عمودان', few: 'أعمدة', many: 'عمودًا' };
+export const SEG_FORMS = { one: 'مقطع واحد', two: 'مقطعان', few: 'مقاطع', many: 'مقطعًا' };

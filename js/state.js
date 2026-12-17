@@ -1,7 +1,7 @@
 // الحالة العامة والإعدادات
 import { db } from './db.js';
 
-export const APP_VERSION = '1.1.0 (11)';
+export const APP_VERSION = '1.1.3 (14)';
 
 export const S = {
   docs: [],
@@ -27,6 +27,7 @@ export const DEFAULTS = {
   descImages: true,
   tableCells: true,
   cloudTashkeel: true,
+  cloudConsent: false,
   skipRunning: true,
   autoScroll: true,
   cloudOn: false,
@@ -38,7 +39,7 @@ export const DEFAULTS = {
 
 // إعدادات حسّاسة تُحفظ في مكانين: قاعدة البيانات وذاكرة المتصفح الدائمة،
 // حتى لا يرجع التبديل مقفولًا بعد إعادة التشغيل.
-const MIRROR = ['cloudOn', 'cloudKey', 'cloudVoice', 'voice', 'rate', 'theme'];
+const MIRROR = ['cloudOn', 'cloudKey', 'cloudVoice', 'cloudConsent', 'voice', 'rate', 'theme'];
 const mirrorKey = (k) => 'masmo3.set.' + k;
 
 function readMirror() {

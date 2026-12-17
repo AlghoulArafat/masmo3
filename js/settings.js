@@ -2,11 +2,12 @@
 import { S, saveSetting, applyTheme, APP_VERSION } from './state.js';
 import { h, ico, toast, sheet, closeSheet, confirmSheet } from './ui.js';
 import { listVoices, pickVoice, onVoicesReady, speakSample, arabicVoiceState, openTtsSettings, engineInfo, engineLabel } from './tts.js';
-import { arNum, arDecimal, fmtSize, fmtDuration } from './textfix.js';
-import { usageState, CLOUD_VOICES, testKey, maskKey } from './ttscloud.js';
+import { arNum, arDecimal, fmtSize, fmtDuration, pluralAr, SEG_FORMS, DOC_FORMS, MIN_FORMS, CHAR_FORMS, VOICE_FORMS } from './textfix.js';
+import { usageState, CLOUD_VOICES, testKey, maskKey, lastAttemptStored, diagReport, cacheStats, clearCache } from './ttscloud.js';
 import { db } from './db.js';
 
 let cloudOpen = false;
+let wantConsent = false;
 const view = () => document.getElementById('view');
 const tabbar = () => document.getElementById('tabbar');
 
@@ -128,7 +129,7 @@ export function renderSettings() {
         S.player.setSleep(m);
         saveSetting('sleepMin', m);
         renderSettings();
-        toast(m ? 'سيتوقف بعد ' + arNum(m) + ' دقيقة' : 'تم إلغاء مؤقت النوم');
+        toast(m ? 'سيتوقف بعد ' + pluralAr(m, MIN_FORMS) : 'تم إلغاء مؤقت النوم');
       },
     }));
   }
@@ -163,6 +164,7 @@ export function renderSettings() {
   // ---------- الصوت السحابي (اختياري، في نسخة الأندرويد فقط) ----------
   const cloudBridge = typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function';
   if (cloudBridge) {
+    try {
     v.append(h('div', { class: 'set-h', text: 'إضافات' }));
     const key = String(S.settings.cloudKey || '').trim();
     const cloudBox = h('div', { class: 'set-card', id: 'cloud-box', hidden: !cloudOpen });
@@ -177,18 +179,30 @@ export function renderSettings() {
     }, ico('cloud'), h('span', { text: cloudOpen ? 'إغلاق الصوت السحابي' : 'الصوت السحابي (اختياري)' }));
     v.append(cloudBtn);
 
+    let keyBusy = false;
     const saveKey = async (raw) => {
+      if (keyBusy) return;
       const k = String(raw || '').trim();
       if (k.length < 20) { toast('المفتاح قصير. انسخه كاملًا من صفحة المفتاح.'); return; }
+      keyBusy = true;
       await saveSetting('cloudKey', k);
       cloudOpen = true;
+      renderSettings(); // الواجهة تُرسم أولًا، والفحص يجري بعدها
+      toast('جارٍ فحص المفتاح');
       try {
         await testKey(k);
-        await saveSetting('cloudOn', true);
-        toast('المفتاح يعمل، والصوت السحابي جاهز');
+        await saveSetting('cloudOn', false);
+        wantConsent = true;
+        toast('المفتاح يعمل. فعّل الصوت السحابي من مفتاح التحكم أدناه.');
       } catch (e) {
-        await saveSetting('cloudKey', '');
-        toast('المفتاح غير صالح. تأكد أنه من صفحة المفتاح.');
+        if (e && (e.status === 400 || e.status === 401 || e.status === 403)) {
+          await saveSetting('cloudKey', '');
+          toast('المفتاح غير صالح. تأكد أنه من صفحة المفتاح.');
+        } else {
+          toast('تعذّر فحص المفتاح الآن. تحقق من الاتصال ثم جرّب مرة أخرى.');
+        }
+      } finally {
+        keyBusy = false;
       }
       renderSettings();
     };
@@ -231,34 +245,59 @@ export function renderSettings() {
           setTimeout(() => inp.focus(), 80);
         } }, h('span', { text: 'تغيير' }))));
 
+      // سويتش مثل بقية التطبيق، والحالة مكتوبة بجانبه
       const stateLine = h('div', { class: 'rs', text: '' });
-      const renderState = () => {
+      const sw = h('div', { class: 'switch' + (S.settings.cloudOn ? ' on' : ''), 'aria-hidden': 'true' });
+      const paint = () => {
         stateLine.textContent = S.settings.cloudOn
-          ? 'يُستخدم الصوت السحابي للقراءة. صوت الجهاز يبقى متاحًا عند انقطاع الاتصال.'
-          : 'الصوت السحابي متوقف. التطبيق يقرأ بصوت الجهاز.';
+          ? 'مُشغَّل — يقرأ بصوت Gemini، ويعود لصوت الجهاز عند انقطاع الاتصال.'
+          : 'متوقف — يقرأ بصوت الجهاز.';
       };
-      renderState();
-      cloudBox.append(h('div', { class: 'row' },
-        h('div', {}, h('div', { class: 'rl', text: 'استخدام الصوت السحابي' }), stateLine),
-        h('button', { class: 'btn plain', onclick: async () => {
-          S.settings.cloudOn = !S.settings.cloudOn;
-          await saveSetting('cloudOn', S.settings.cloudOn);
-          renderState();
-          renderSettings();
-        } }, h('span', { text: S.settings.cloudOn ? 'إيقاف' : 'تشغيل' }))));
+      paint();
+      // بطاقة الموافقة: تظهر مرة واحدة لكل تثبيت قبل أول قراءة سحابية
+      const consentCard = h('div', { class: 'set-card', id: 'cloud-consent', hidden: true, style: { border: '1px solid var(--line)' } },
+        h('div', { class: 'rl', text: 'قبل أول قراءة سحابية' }),
+        h('div', { class: 'rs', style: { marginTop: '6px' }, text: 'عند تشغيل الصوت السحابي يُرسل نص المستند إلى Google لتحويله إلى صوت.' }),
+        h('div', { class: 'rs', style: { marginTop: '4px' }, text: 'في الخطة المجانية قد تُستخدم البيانات لتحسين خدمات Google، وهذه الخطة غير مخصَّصة للمعلومات الحساسة أو الخاصة.' }),
+        h('div', { class: 'rs', style: { marginTop: '4px' }, text: 'أما صوت الجهاز فلا يمر عبر خدمة Google.' }),
+        h('div', { class: 'rs', style: { marginTop: '4px' }, text: 'ويمكنك إيقاف الصوت السحابي في أي وقت من الإعدادات.' }),
+        h('div', { class: 'btnrow', style: { marginTop: '10px' } },
+          h('button', { class: 'btn primary', onclick: async () => {
+            wantConsent = false;
+            await saveSetting('cloudConsent', true);
+            await saveSetting('cloudOn', true);
+            renderSettings();
+          } }, h('span', { text: 'فهمت' })),
+          h('button', { class: 'btn plain', onclick: () => {
+            wantConsent = false;
+            consentCard.hidden = true;
+            if (cloudBox.firstChild) cloudBox.insertBefore(consentCard, cloudBox.firstChild);
+          }, text: 'إلغاء' })));
 
-      const tashkRow = h('div', { class: 'row', role: 'switch', 'aria-checked': String(S.settings.cloudTashkeel !== false), tabindex: '0',
-        onclick: async (e) => {
-          const now = !(S.settings.cloudTashkeel !== false);
-          await saveSetting('cloudTashkeel', now);
-          e.currentTarget.setAttribute('aria-checked', String(now));
-          e.currentTarget.querySelector('.switch').classList.toggle('on', now);
-        },
-        onkeydown: async (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
-        h('div', {}, h('div', { class: 'rl', text: 'تشكيل النص قبل الإرسال' }),
-          h('div', { class: 'rs', text: 'يضبط نطق الكلمات المتشابهة. يزيد زمن التحضير قليلًا.' })),
-        h('div', { class: 'switch' + (S.settings.cloudTashkeel !== false ? ' on' : ''), 'aria-hidden': 'true' }));
-      cloudBox.append(tashkRow);
+      const flip = async () => {
+        if (!S.settings.cloudOn && !S.settings.cloudConsent) {
+          consentCard.hidden = false;
+          if (cloudBox.firstChild !== consentCard) cloudBox.insertBefore(consentCard, cloudBox.firstChild);
+          return;
+        }
+        S.settings.cloudOn = !S.settings.cloudOn;
+        await saveSetting('cloudOn', S.settings.cloudOn);
+        sw.classList.toggle('on', !!S.settings.cloudOn);
+        cloudRow.setAttribute('aria-checked', String(!!S.settings.cloudOn));
+        paint();
+      };
+      const cloudRow = h('div', {
+        class: 'row', role: 'switch', 'aria-checked': String(!!S.settings.cloudOn), tabindex: '0',
+        onclick: flip,
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } },
+      }, h('div', {}, h('div', { class: 'rl', text: 'استخدام الصوت السحابي' }), stateLine), sw);
+      cloudBox.append(cloudRow);
+      cloudBox.append(consentCard);
+      if (wantConsent && !S.settings.cloudConsent) {
+        consentCard.hidden = false;
+        cloudBox.insertBefore(consentCard, cloudBox.firstChild);
+      }
+
       const voiceRow = h('div', { class: 'row', style: { display: 'block' } },
         h('div', { class: 'rl', text: 'الصوت' }),
         h('div', { class: 'presets' }, ...CLOUD_VOICES.map((vo) => h('button', {
@@ -273,10 +312,48 @@ export function renderSettings() {
       const infoRow = h('div', { class: 'note-plain', text: '…' });
       cloudBox.append(infoRow);
       usageState().then(u => {
-        infoRow.textContent = 'الاستخدام هذا الشهر: ' + arNum(u.used) + ' حرفًا. الرقم معلوماتي فقط ولا يمنع القراءة.';
+        infoRow.textContent = 'الاستخدام هذا الشهر: ' + pluralAr(u.used, CHAR_FORMS) + '. الرقم معلوماتي فقط ولا يمنع القراءة.';
       }).catch(() => { infoRow.textContent = ''; });
+
+      // الصوت المحفوظ
+      const cacheRow = h('div', { class: 'row' },
+        h('div', {}, h('div', { class: 'rl', text: 'الصوت المحفوظ' }), h('div', { class: 'rs', text: '…' })),
+        h('button', { class: 'btn plain', onclick: async () => {
+          await clearCache();
+          renderSettings();
+          toast('مُسح الصوت المحفوظ');
+        } }, h('span', { text: 'مسح' })));
+      cloudBox.append(cacheRow);
+      const cacheLine = cacheRow.querySelector('.rs');
+      cacheStats().then(c => {
+        cacheLine.textContent = c.count ? arDecimal(c.bytes / (1024 * 1024), 1) + ' ميجا في ' + pluralAr(c.count, SEG_FORMS) : 'لا يوجد صوت محفوظ';
+      }).catch(() => { cacheLine.textContent = ''; });
+
+      // آخر محاولة سحابية + تقرير تشخيص
+      const diagRow = h('div', { class: 'note-plain', text: '' });
+      cloudBox.append(diagRow);
+      const copyDiag = async () => {
+        const txt = await diagReport(S.settings);
+        let ok = false;
+        try { await navigator.clipboard.writeText(txt); ok = true; } catch (e) { ok = false; }
+        if (ok) { toast('نُسخ تقرير التشخيص'); return; }
+        sheet(h('div', {},
+          h('h3', { text: 'تقرير التشخيص' }),
+          h('div', { class: 'sd', text: 'حدّد النص وانسخه يدويًا.' }),
+          h('div', { class: 'note', style: { whiteSpace: 'pre-wrap', direction: 'rtl' }, text: txt }),
+          h('div', { class: 'btnrow' }, h('button', { class: 'btn plain', onclick: closeSheet, text: 'إغلاق' }))));
+      };
+      cloudBox.append(h('div', { class: 'btnrow' },
+        h('button', { class: 'btn plain', onclick: copyDiag }, ico('copy'), h('span', { text: 'نسخ تقرير التشخيص' }))));
+      lastAttemptStored().then((d) => {
+        if (!d) { diagRow.textContent = ''; return; }
+        const code = d.status ? String(d.status) : '—';
+        const msg = (d.message || '').replace(/\s+/g, ' ').slice(0, 90);
+        diagRow.textContent = 'آخر محاولة: ' + code + (d.model ? ' · ' + d.model : '') + (msg ? ' — ' + msg : '');
+      }).catch(() => { diagRow.textContent = ''; });
     }
     v.append(cloudBox);
+      } catch (e) { /* قسم اختياري: لا نكسر شاشة الإعدادات */ }
   }
 
   // ---------- المظهر ----------
@@ -316,7 +393,7 @@ export function renderSettings() {
 
   navigator.storage?.estimate?.().then(est => {
     const el = document.getElementById('store-size');
-    if (el) el.textContent = `${arNum(S.docs.length)} مستند، ${fmtSize(est.usage || 0)}`;
+    if (el) el.textContent = `${pluralAr(S.docs.length, DOC_FORMS)}، ${fmtSize(est.usage || 0)}`;
   }).catch(() => {});
 }
 
@@ -340,7 +417,7 @@ function refreshVoices() {
     const ar = vs.filter(v => v.ar);
     renderSettings();
     if (!ar.length) toast('لا يوجد صوت عربي — غيّر محرّك الصوت إلى Google ثم نزّل بيانات الصوت العربية');
-    else toast('اتلقى ' + arNum(ar.length) + ' صوت عربي' + (ar.length === before ? ' (نفس العدد السابق)' : ''));
+    else toast('تلقّى التطبيق ' + pluralAr(ar.length, VOICE_FORMS) + (ar.length === before ? ' (نفس العدد السابق)' : ''));
   });
 }
 

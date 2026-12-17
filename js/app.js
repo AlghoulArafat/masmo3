@@ -5,7 +5,7 @@ import { h, ico, toast, sheet, closeSheet, fileInput, confirmSheet } from './ui.
 import { detectKind, parseFile } from './parse.js';
 import { blockSegments } from './order.js';
 import { Player, onVoicesReady, pickVoice, totalSeconds, openTtsSettings } from './tts.js';
-import { fmtRelative, fmtDuration, arNum, normSearch } from './textfix.js';
+import { fmtRelative, fmtDuration, arNum, normSearch, pluralAr, DOC_FORMS, PICK_FORMS, PAGE_FORMS, ELEM_DESC_FORMS, SCAN_FORMS, SEG_FORMS } from './textfix.js';
 import { renderReader, renderElement } from './reader.js';
 import { renderSettings } from './settings.js';
 
@@ -13,6 +13,8 @@ const view = () => document.getElementById('view');
 const tabbar = () => document.getElementById('tabbar');
 
 // ---------------- الإقلاع ----------------
+let selectMode = false;
+const picking = new Set();
 let booted = false;
 export async function boot() {
   if (booted) return;
@@ -130,11 +132,7 @@ function filteredDocs() {
 export function docCountLine(n) {
   n = Number(n) || 0;
   if (n === 0) return 'لا توجد مستندات على الجهاز';
-  if (n === 1) return 'مستند واحد على الجهاز';
-  if (n === 2) return 'مستندان على الجهاز';
-  if (n >= 3 && n <= 10) return `${arNum(n)} مستندات على الجهاز`;
-  if (n >= 11 && n <= 99) return `${arNum(n)} مستندًا على الجهاز`;
-  return `${arNum(n)} مستند على الجهاز`;
+  return pluralAr(n, DOC_FORMS) + ' على الجهاز';
 }
 
 export function renderLibrary() {
@@ -197,7 +195,10 @@ export function renderLibrary() {
       h('div', { class: 'titles' },
         h('h1', { text: 'مكتبتي' }),
         h('div', { class: 'sub' }, h('span', { text: docCountLine(total) }), h('i', { class: 'dot' }))
-      )
+      ),
+      h('button', { class: 'btn plain', style: { fontSize: '12px', padding: '6px 10px' },
+        onclick: () => { selectMode = !selectMode; picking.clear(); renderLibrary(); } },
+        h('span', { text: selectMode ? 'إلغاء التحديد' : 'تحديد' }))
     ),
     h('div', { class: 'search' }, ico('search', 'si'), searchInput),
     chips,
@@ -211,7 +212,12 @@ export function renderLibrary() {
         },
       }, h('span', { text: 'ترتيب: ' + (S.sort === 'recent' ? 'الأحدث' : S.sort === 'old' ? 'الأقدم' : 'الأبجدي') }), ico('list'))
     ),
-    listWrap
+    listWrap,
+    selectMode ? h('div', { class: 'pickbar' },
+      h('div', { class: 'pcount', text: pluralAr(picking.size, PICK_FORMS) }),
+      h('button', { class: 'btn primary', onclick: deletePicked }, ico('trash'), h('span', { text: 'حذف' })),
+      h('button', { class: 'btn plain', onclick: () => { selectMode = false; picking.clear(); renderLibrary(); } }, h('span', { text: 'إلغاء' }))
+    ) : null
   );
   refreshList();
   if (featEl) { /* featured already appended */ }
@@ -227,23 +233,38 @@ function featuredDoc() {
 
 function docRow(d) {
   const meta = [];
-  meta.push(h('span', { class: 'pill', text: `${TYPE_LABEL[d.type] || d.type}، ${d.pages ? arNum(d.pages) + ' ص' : arNum(d.blocksCount || 0) + ' مقطع'}` }));
-  if (d.notes && d.notes.elements) meta.push(h('span', { text: `${arNum(d.notes.elements)} عنصر وصفي` }));
+  meta.push(h('span', { class: 'pill', text: `${TYPE_LABEL[d.type] || d.type}، ${d.pages ? pluralAr(d.pages, PAGE_FORMS) : pluralAr(d.blocksCount || 0, SEG_FORMS)}` }));
+  if (d.notes && d.notes.elements) meta.push(h('span', { text: pluralAr(d.notes.elements, ELEM_DESC_FORMS) }));
   if (d.type === 'image' && d.notes && d.notes.ocrConf) meta.push(h('span', { text: `OCR عربي ${arNum(d.notes.ocrConf)}٪` }));
-  if (d.type === 'pdf' && d.notes && d.notes.scannedPages) meta.push(h('span', { text: `${arNum(d.notes.scannedPages)} صفحة ممسوحة` }));
+  if (d.type === 'pdf' && d.notes && d.notes.scannedPages) meta.push(h('span', { text: pluralAr(d.notes.scannedPages, SCAN_FORMS) }));
   const stateTxt = d.status === 'ready' ? 'جاهز' : d.status === 'processing' ? 'قيد التحليل' : 'متوقف';
+  const isPicked = picking.has(d.id);
+  let pressTimer = null;
   return h('div', {
-    class: 'doc', onclick: () => {
+    class: 'doc' + (isPicked ? ' picked' : ''),
+    onclick: () => {
+      if (selectMode) { togglePick(d.id); return; }
       if (d.status === 'processing') { toast('الملف قيد التحليل الآن'); return; }
       go(`#/reader/${d.id}`);
     },
+    onpointerdown: () => { pressTimer = setTimeout(() => { if (!selectMode) { selectMode = true; picking.clear(); } togglePick(d.id); }, 550); },
+    onpointerup: () => clearTimeout(pressTimer),
+    onpointercancel: () => clearTimeout(pressTimer),
+    onpointerleave: () => clearTimeout(pressTimer),
+    oncontextmenu: (e) => { e.preventDefault(); if (!selectMode) { selectMode = true; picking.clear(); } togglePick(d.id); },
   },
     h('div', { class: 'badge ' + d.type, text: BADGE[d.type] || 'FILE' }),
     h('div', { class: 'info' },
       h('div', { class: 'name', text: d.title }),
       h('div', { class: 'meta' }, h('span', { class: 'state ' + d.status, text: stateTxt }), ...meta)
     ),
-    h('div', { class: 'when', text: fmtRelative(d.lastOpenedAt || d.createdAt) })
+    h('div', { class: 'when', text: fmtRelative(d.lastOpenedAt || d.createdAt) }),
+    selectMode
+      ? h('div', { class: 'pick' + (isPicked ? ' on' : ''), 'aria-hidden': 'true' })
+      : h('button', {
+          class: 'iconbtn ghost', 'aria-label': 'حذف المستند من المكتبة',
+          onclick: (e) => { e.stopPropagation(); deleteDoc(d.id); },
+        }, ico('trash'))
   );
 }
 
@@ -382,11 +403,40 @@ export async function saveProgress() {
   await db.put('docs', upd);
 }
 
+function togglePick(id) {
+  if (picking.has(id)) picking.delete(id); else picking.add(id);
+  renderLibrary();
+}
+
+async function deletePicked() {
+  const ids = [...picking];
+  if (!ids.length) { toast('لم تحدد أي مستند'); return; }
+  const titles = S.docs.filter(d => ids.includes(d.id)).map(d => d.title);
+  const names = titles.slice(0, 3).join('، ') + (titles.length > 3 ? ' وغيرها' : '');
+  confirmSheet('حذف مستندات',
+    `سيُحذف ${pluralAr(ids.length, DOC_FORMS)}: ${names}. يُحذف مع كل واحد الصوت المحفوظ وموضع الاستماع، ولا تتأثر بقية المستندات ولا الإعدادات ولا المفتاح. الملفات الأصلية على جهازك لن تتأثر.`,
+    'احذف', async () => {
+      for (const id of ids) {
+        try { await clearDocCache(id); } catch (e) {}
+        await db.deleteDoc(id);
+      }
+      S.docs = S.docs.filter(d => !ids.includes(d.id));
+      picking.clear();
+      selectMode = false;
+      renderLibrary();
+      toast('حُذف ' + pluralAr(ids.length, DOC_FORMS));
+    });
+}
+
 export function deleteDoc(id) {
-  confirmSheet('حذف المستند', 'سيُحذف من المكتبة نهائيًا مع موضع الاستماع. الملف الأصلي على جهازك لن يتأثر.', 'احذف', async () => {
+  const doc = S.docs.find(d => d.id === id);
+  const title = doc ? doc.title : 'المستند';
+  confirmSheet('حذف مستند', `سيُحذف «${title}» من المكتبة مع موضع الاستماع والصوت المحفوظ له. بقية المستندات والإعدادات والمفتاح لا تتأثر. الملف الأصلي على جهازك لن يتأثر.`, 'احذف', async () => {
+    try { await clearDocCache(id); } catch (e) {}
     await db.deleteDoc(id);
     S.docs = S.docs.filter(d => d.id !== id);
     go('#/library');
+    toast('حُذف «' + title + '»');
   });
 }
 

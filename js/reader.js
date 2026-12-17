@@ -2,9 +2,9 @@
 import { db } from './db.js';
 import { S, saveSetting } from './state.js';
 import { h, ico, toast, sheet, closeSheet } from './ui.js';
-import { fmtDuration, arNum, arDecimal, splitSentences, estimateSeconds, speakableNumbers } from './textfix.js';
+import { fmtDuration, arNum, arDecimal, splitSentences, estimateSeconds, speakableNumbers, pluralAr, SEG_FORMS, ELEM_FORMS, ROW_FORMS, COL_FORMS } from './textfix.js';
 import { tafqeet } from './tafqit.js';
-import { splitForCloud, prepareManifest, estimateBytes, nextMissing, synthesize } from './ttscloud.js';
+import { splitForCloud, prepareManifest, estimateBytes, nextMissing, synthesize, cacheKeyOf, TTS_MODELS } from './ttscloud.js';
 import { totalSeconds, listVoices, pickVoice } from './tts.js';
 import { saveProgress, deleteDoc } from './app.js';
 
@@ -109,7 +109,7 @@ export async function prefetchDoc() {
   const sizeMb = (estimateBytes(totalChars) / 1048576).toFixed(1);
   const go = await new Promise(res => confirmSheet(
     'تحضير الصوت',
-    `سيتم تحويل ${arNum(chunks.length)} مقطعًا، والحجم المتوقع نحو ${arNum(sizeMb)} ميجابايت. يمكنك الإلغاء في أي وقت، ويُستكمل من آخر مقطع عند العودة.`,
+    `سيتم تحويل ${pluralAr(chunks.length, SEG_FORMS)}، والحجم المتوقع نحو ${arNum(sizeMb)} ميجابايت. يمكنك الإلغاء في أي وقت، ويُستكمل من آخر مقطع عند العودة.`,
     'ابدأ', () => res(true)));
   if (!go) return;
   prefetching = true;
@@ -131,7 +131,8 @@ export async function prefetchDoc() {
             region: S.settings.cloudRegion,
             voice: S.settings.cloudVoice,
             blobId: 'd' + doc.id + '-' + i,
-            tashkeel: S.settings.cloudTashkeel !== false,
+            tashkeel: true,
+            cacheKey: cacheKeyOf(doc.id, 0, i, S.settings.cloudVoice, TTS_MODELS[0], true),
           });
           part.done = true;
           part.fileName = res.fileName;
@@ -277,11 +278,11 @@ function renderElements(root) {
     return;
   }
   root.append(h('div', { class: 'sect' }, h('h2', { text: 'العناصر' }),
-    h('span', { class: 'sort', text: `${arNum(els.length)} عنصر` })));
+    h('span', { class: 'sort', text: pluralAr(els.length, ELEM_FORMS) })));
   els.forEach((b, i) => {
     const isTable = b.kind === 'table';
     const title = isTable
-      ? `جدول ${arNum(b.table?.rows?.length || 0)} صفوف، ${arNum(b.table?.cols || 0)} أعمدة`
+      ? `جدول ${pluralAr(b.table?.rows?.length || 0, ROW_FORMS)}، ${pluralAr(b.table?.cols || 0, COL_FORMS)}`
       : (b.imgType || 'صورة في المستند');
     const desc = isTable
       ? (b.table?.header ? b.table.header.join(' | ') : (b.table?.rows?.[0] || []).join(' | '))
@@ -323,10 +324,12 @@ function renderPage(root) {
 function engineLabel() {
   const p = S.player;
   const st = (p && p.engineState) ? p.engineState() : { kind: 'device' };
-  if (st.kind === 'cloud') return st.label;
+  if (st.kind === 'cloud') return st.pending ? 'جارٍ تحضير الصوت…' : st.label;
   const dev = 'صوت الجهاز، عربي';
+  if (st.reason === 'noconsent') return dev + ' — الصوت السحابي يحتاج تفعيلًا من الإعدادات';
   if (st.reason === 'nokey') return dev + ' — الصوت السحابي غير مُسجَّل';
   if (st.reason === 'busy') return dev + ' — الخدمة مشغولة مؤقتًا';
+  if (st.reason === 'slow') return dev + ' — الصوت السحابي بطيء';
   return dev;
 }
 
@@ -379,7 +382,8 @@ function updatePlayIcon() {
 function openVoiceSheet() {
   const hasKey = !!(S.settings.cloudKey || '').trim();
   const hasBridge = typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function';
-  const cloudOn = !!S.settings.cloudOn && hasKey && hasBridge;
+  const consented = !!S.settings.cloudConsent;
+  const cloudOn = !!S.settings.cloudOn && hasKey && hasBridge && consented;
   const pick = async (kind) => {
     if (kind === 'device') {
       await saveSetting('cloudOn', false);
@@ -405,8 +409,8 @@ function openVoiceSheet() {
   const sheetEl = h('div', {},
     h('h3', { text: 'صوت القراءة' }),
     opt('صوت الجهاز', 'يعمل دون اتصال', !cloudOn, true, () => pick('device')),
-    opt('صوت نسائي', hasBridge ? (hasKey ? 'Gemini' : 'يحتاج مفتاحًا من الإعدادات') : 'في نسخة الأندرويد فقط', cloudOn && S.settings.cloudVoice !== 'Alnilam', hasBridge && hasKey, () => pick('Kore')),
-    opt('صوت رجالي', hasBridge ? (hasKey ? 'Gemini' : 'يحتاج مفتاحًا من الإعدادات') : 'في نسخة الأندرويد فقط', cloudOn && S.settings.cloudVoice === 'Alnilam', hasBridge && hasKey, () => pick('Alnilam')),
+    opt('صوت نسائي', hasBridge ? (hasKey ? (consented ? 'Gemini' : 'يحتاج تفعيلًا من الإعدادات') : 'يحتاج مفتاحًا من الإعدادات') : 'في نسخة الأندرويد فقط', cloudOn && S.settings.cloudVoice !== 'Alnilam', hasBridge && hasKey && consented, () => pick('Kore')),
+    opt('صوت رجالي', hasBridge ? (hasKey ? (consented ? 'Gemini' : 'يحتاج تفعيلًا من الإعدادات') : 'يحتاج مفتاحًا من الإعدادات') : 'في نسخة الأندرويد فقط', cloudOn && S.settings.cloudVoice === 'Alnilam', hasBridge && hasKey && consented, () => pick('Alnilam')),
     h('div', { class: 'btnrow' }, h('button', { class: 'btn plain', onclick: closeSheet, text: 'إغلاق' })));
   sheet(sheetEl);
 }
@@ -517,7 +521,7 @@ export async function renderElement(docId, blockIdx) {
   const card = h('div', { class: 'card' });
   if (isTable) {
     card.append(h('div', { class: 'chipstate' }, ico('check'), h('span', { text: 'تم على الجهاز' })));
-    card.append(h('h3', { text: `جدول ${arNum(b.table?.rows?.length || 0)} صفوف و${arNum(b.table?.cols || 0)} أعمدة` }));
+    card.append(h('h3', { text: `جدول ${pluralAr(b.table?.rows?.length || 0, ROW_FORMS)} و${pluralAr(b.table?.cols || 0, COL_FORMS)}` }));
     card.append(tableEl(b));
   } else {
     if (b.imageId || b.src) {
