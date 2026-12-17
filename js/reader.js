@@ -75,7 +75,7 @@ export async function renderReader(id, tab = 'content') {
         h('h2', { text: doc.title }),
         h('div', { class: 'sub', id: 'rdr-sub', text: subLine() })
       ),
-      h('div', { class: 'pct', id: 'rdr-pct', text: arNum(Math.round((S.curSeg / Math.max(1, S.segs.length - 1)) * 100)) + '٪' }),
+      h('button', { class: 'iconbtn ghost', 'aria-label': 'اختيار الصوت', onclick: openVoiceSheet }, ico('speaker')),
       (typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function')
         ? h('button', { class: 'iconbtn ghost', 'aria-label': 'تحضير الصوت دون اتصال', onclick: () => prefetchDoc() }, ico('download'))
         : null
@@ -131,6 +131,7 @@ export async function prefetchDoc() {
             region: S.settings.cloudRegion,
             voice: S.settings.cloudVoice,
             blobId: 'd' + doc.id + '-' + i,
+            tashkeel: S.settings.cloudTashkeel !== false,
           });
           part.done = true;
           part.fileName = res.fileName;
@@ -161,7 +162,8 @@ function subLine() {
   const blk = seg ? S.blocks[seg.blockIdx] : null;
   const p = blk?.page || 1;
   const pages = S.doc.pages || 1;
-  return `صفحة ${arNum(p)} من ${arNum(pages)}`;
+  const pct = Math.round(pctOf(S.curSeg));
+  return `صفحة ${arNum(p)} من ${arNum(pages)} · تقدّم القراءة ${arNum(pct)}٪`;
 }
 
 function renderReaderTabs(active) {
@@ -322,9 +324,9 @@ function engineLabel() {
   const p = S.player;
   const st = (p && p.engineState) ? p.engineState() : { kind: 'device' };
   if (st.kind === 'cloud') return st.label;
-  const dev = ((S.settings && S.settings.voice) || (p && p.voice && p.voice.name) || 'صوت الجهاز') + '، عربي';
+  const dev = 'صوت الجهاز، عربي';
+  if (st.reason === 'nokey') return dev + ' — الصوت السحابي غير مُسجَّل';
   if (st.reason === 'busy') return dev + ' — الخدمة مشغولة مؤقتًا';
-  if (st.reason === 'failed') return dev + ' — تعذّر الوصول إلى الصوت السحابي';
   return dev;
 }
 
@@ -373,6 +375,42 @@ function updatePlayIcon() {
   btn.setAttribute('aria-label', S.player.playing ? 'إيقاف القراءة مؤقتًا' : 'تشغيل القراءة');
 }
 
+// اختيار سريع للصوت من داخل القراءة، ويسري على القراءة الجارية
+function openVoiceSheet() {
+  const hasKey = !!(S.settings.cloudKey || '').trim();
+  const hasBridge = typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function';
+  const cloudOn = !!S.settings.cloudOn && hasKey && hasBridge;
+  const pick = async (kind) => {
+    if (kind === 'device') {
+      await saveSetting('cloudOn', false);
+    } else {
+      await saveSetting('cloudVoice', kind);
+      await saveSetting('cloudOn', true);
+    }
+    closeSheet();
+    S.player._cloudFailed = false;
+    S.player._cloudBusyUntil = 0;
+    S.player._restartChunk();
+    renderPlayerBar();
+    toast(kind === 'device' ? 'الصوت: صوت الجهاز' : (kind === 'Alnilam' ? 'الصوت: صوت رجالي' : 'الصوت: صوت نسائي'));
+  };
+  const opt = (label, sub, on, enabled, act) => h('button', {
+    class: 'voice' + (on ? ' on' : ''), role: 'radio', 'aria-checked': String(on),
+    style: { width: '100%', opacity: enabled ? '1' : '0.55' },
+    onclick: () => { if (enabled) act(); },
+  },
+  h('div', { class: 'radio' }),
+  h('div', { class: 'vb' }, ico('speaker')),
+  h('div', { class: 'vt' }, h('div', { class: 'vn', text: label }), h('div', { class: 'vd', text: sub })));
+  const sheetEl = h('div', {},
+    h('h3', { text: 'صوت القراءة' }),
+    opt('صوت الجهاز', 'يعمل دون اتصال', !cloudOn, true, () => pick('device')),
+    opt('صوت نسائي', hasBridge ? (hasKey ? 'Gemini' : 'يحتاج مفتاحًا من الإعدادات') : 'في نسخة الأندرويد فقط', cloudOn && S.settings.cloudVoice !== 'Alnilam', hasBridge && hasKey, () => pick('Kore')),
+    opt('صوت رجالي', hasBridge ? (hasKey ? 'Gemini' : 'يحتاج مفتاحًا من الإعدادات') : 'في نسخة الأندرويد فقط', cloudOn && S.settings.cloudVoice === 'Alnilam', hasBridge && hasKey, () => pick('Alnilam')),
+    h('div', { class: 'btnrow' }, h('button', { class: 'btn plain', onclick: closeSheet, text: 'إغلاق' })));
+  sheet(sheetEl);
+}
+
 function togglePlay() {
   if (!S.player.playing) S.player.play();
   else S.player.pause();
@@ -414,8 +452,6 @@ export function setActive(gi, scroll = true) {
   if (bar) bar.style.width = pctOf(gi) + '%';
   const rbar = document.getElementById('rdr-bar');
   if (rbar) rbar.style.width = pctOf(gi) + '%';
-  const pct = document.getElementById('rdr-pct');
-  if (pct) pct.textContent = arNum(Math.round(pctOf(gi))) + '٪';
   const sub = document.getElementById('rdr-sub');
   if (sub) sub.textContent = subLine();
   const sl = document.getElementById('sleep-left');

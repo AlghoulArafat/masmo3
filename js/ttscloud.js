@@ -110,6 +110,135 @@ if (typeof window !== 'undefined' && !window.__cloudTtsEvent) {
   };
 }
 
+// ── نداء نصّي عبر الجسر (تشكيل أو اختبار مفتاح) ──────────────
+let textSeq = 0;
+const textPending = new Map();
+if (typeof window !== 'undefined' && !window.__cloudTextEvent) {
+  window.__cloudTextEvent = (id, status, body) => {
+    const rec = textPending.get(id);
+    if (!rec) return;
+    textPending.delete(id);
+    if (status === 200) { rec.resolve(body); return; }
+    const e = new Error('HTTP ' + status);
+    e.status = status;
+    const m = /retry_after=(\d+)/i.exec(body || '');
+    if (m) e.retryAfter = Number(m[1]);
+    if (status === 429) e.code = 'rate_limited';
+    rec.reject(e);
+  };
+}
+
+function bridgeText(url, headers, body) {
+  const bridge = typeof window !== 'undefined' ? window.AndroidTTS : null;
+  if (!bridge || typeof bridge.cloudText !== 'function') return Promise.reject(new Error('cloud_unavailable'));
+  const id = 't' + (++textSeq);
+  return new Promise((resolve, reject) => {
+    textPending.set(id, { resolve, reject });
+    setTimeout(() => { if (textPending.has(id)) { textPending.delete(id); reject(new Error('cloud_timeout')); } }, 90000);
+    try { bridge.cloudText(id, url, JSON.stringify(headers), body); } catch (e) { textPending.delete(id); reject(e); }
+  });
+}
+
+// ── التشكيل قبل الإرسال ─────────────────────────────────────
+// التشكيل بنصّ صارم. الموديلات تُجرّب بالترتيب لأن قائمة المتاح تتغيّر.
+export const TASHKEEL_MODELS = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.5-flash'];
+export const TASHKEEL_MODEL = TASHKEEL_MODELS[0];
+let tashkModel = null;
+
+const TASHKEEL_RULES = [
+  'أضف التشكيل الكامل إلى النص العربي التالي.',
+  'لا تغيّر أي كلمة، ولا تحذف كلمة أو تضيف كلمة، ولا تغيّر ترتيب الحروف.',
+  'لا تلمس الروابط والبريد الإلكتروني والأكواد وأرقام الصفحات والأرقام اللاتينية.',
+  'أعد النص نفسه مشكولًا فقط في الحقل text، دون شرح أو تعليق.',
+].join(' ');
+
+export function tashkeelBody(text) {
+  return JSON.stringify({
+    systemInstruction: { parts: [{ text: TASHKEEL_RULES }] },
+    contents: [{ parts: [{ text: String(text || '') }] }],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: { text: { type: 'STRING' } },
+        required: ['text'],
+      },
+    },
+  });
+}
+
+const HARAKAT = /[\u064B-\u0652\u0670\u0640]/;
+
+export function countHarakat(text) {
+  const m = String(text || '').match(/[\u064B-\u0652\u0670]/g);
+  return m ? m.length : 0;
+}
+
+function tashkKey(text) {
+  let h = 2166136261;
+  const s = String(text || '');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return 'tshk:' + h.toString(36);
+}
+
+export async function tashkeelCached(text) {
+  try { const r = await db.get('meta', tashkKey(text)); return r && r.text ? r.text : null; } catch (e) { return null; }
+}
+
+async function tashkeelStore(text, shaped) {
+  try { await db.put('meta', { k: tashkKey(text), text: shaped }); } catch (e) {}
+}
+
+/** يعيد النص مشكولًا أو null عند أي فشل. لا يوقف القراءة أبدًا. */
+export async function tashkeelText(text, key) {
+  const src = String(text || '');
+  if (!src || !key) return null;
+  const cached = await tashkeelCached(src);
+  if (cached) return cached;
+  try {
+    const raw = await bridgeText(geminiUrl(tashkModel || TASHKEEL_MODEL), geminiHeaders(key), tashkeelBody(src));
+    const data = JSON.parse(raw);
+    const parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+    const body = parts.map(x => x.text || '').join('').trim();
+    if (!body) return null;
+    let shaped = '';
+    try { shaped = (JSON.parse(body).text || '').trim(); } catch (e) { shaped = ''; }
+    if (!shaped) return null;
+    // حماية: نرفض أي نص تغيّر حجمه كثيرًا، فالتشكيل لا يغيّر الكلمات
+    const diff = Math.abs(shaped.length - src.length);
+    if (diff > Math.max(40, src.length * 0.3)) return null;
+    if (countHarakat(shaped) <= countHarakat(src)) return null;
+    await tashkeelStore(src, shaped);
+    return shaped;
+  } catch (e) {
+    // موديل متقاعد؟ نجرّب التالي مرة واحدة ونحفظ الذي يعمل
+    if (e && (e.status === 404 || e.status === 400)) {
+      const idx = TASHKEEL_MODELS.indexOf(tashkModel || TASHKEEL_MODEL);
+      const next = TASHKEEL_MODELS[idx + 1];
+      if (next) {
+        tashkModel = next;
+        return tashkeelText(src, key);
+      }
+    }
+    return null;
+  }
+}
+
+/** فحص مفتاح: نداء صغير حقيقي. */
+export async function testKey(key) {
+  const raw = await bridgeText(geminiUrl(tashkModel || TASHKEEL_MODEL), geminiHeaders(key), tashkeelBody('اختبار المفتاح'));
+  if (!raw) throw new Error('empty_response');
+  return true;
+}
+
+/** أول أربع حروف وآخر أربع، والباقي نقاط. */
+export function maskKey(k) {
+  const s = String(k || '');
+  if (s.length <= 10) return s ? '•'.repeat(s.length) : '';
+  return s.slice(0, 4) + '••••••' + s.slice(-4);
+}
+
 function bridgeTts(url, headers, body, name) {
   const bridge = typeof window !== 'undefined' ? window.AndroidTTS : null;
   if (!bridge || typeof bridge.cloudTts !== 'function') return Promise.reject(new Error('cloud_unavailable'));
@@ -164,7 +293,12 @@ export async function synthesize(text, opts = {}) {
     try {
       const bridge = window.AndroidTTS;
       if (!bridge || typeof bridge.cloudTts !== 'function') throw new Error('cloud_unavailable');
-      const raw = await bridgeTts(geminiUrl(opts.model), geminiHeaders(opts.key), geminiBody(text, voice), blobId);
+      let spoken = text;
+      if (opts.tashkeel !== false) {
+        const shaped = await tashkeelText(text, opts.key);
+        if (shaped) spoken = shaped;
+      }
+      const raw = await bridgeTts(geminiUrl(opts.model), geminiHeaders(opts.key), geminiBody(spoken, voice), blobId);
       const meta = JSON.parse(raw);
       await addUsage(take);
       return { blobId, fileName: meta.file, url: cloudUrl(meta.file), chars: take, m4aBytes: meta.m4aBytes, pcmBytes: meta.pcmBytes };

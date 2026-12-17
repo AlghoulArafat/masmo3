@@ -52,6 +52,7 @@ export class Player {
   engineState() {
     const st = (typeof S !== 'undefined' && S.settings) || {};
     const bridge = typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function';
+    if (st.cloudOn && bridge && !(st.cloudKey || '').trim()) return { kind: 'device', reason: 'nokey' };
     if (st.cloudOn && bridge) {
       if (this._cloudBusyUntil && Date.now() < this._cloudBusyUntil) return { kind: 'device', reason: 'busy' };
       if (this._cloudFailed) return { kind: 'device', reason: 'failed' };
@@ -83,6 +84,7 @@ export class Player {
     if (this.playing) return;
     this.playing = true;
     this._emit('state', true);
+    this._emit('engine');
     this._speakCurrent();
   }
 
@@ -151,7 +153,7 @@ export class Player {
     }
     const text = this.chunks[this.chunkIdx];
     // المسار السحابي: يُجرَّب أولًا عند تشغيله، وأي فشل يعود لصوت الجهاز بلا توقف
-    if (S.settings.cloudOn && !this._cloudFailed && !this._cloudBusy() && this._cloudTry(text)) return;
+    if (S.settings.cloudOn && (S.settings.cloudKey || '').trim() && !this._cloudFailed && !this._cloudBusy() && this._cloudTry(text)) return;
     if (NATIVE) {
       const id = 'n' + (++nativeSeq);
       const chunkOffset = this.chunks.slice(0, this.chunkIdx).join(' ').length + (this.chunkIdx ? 1 : 0);
@@ -201,6 +203,7 @@ export class Player {
         key: S.settings.cloudKey,
         region: S.settings.cloudRegion,
         voice: S.settings.cloudVoice,
+        tashkeel: S.settings.cloudTashkeel !== false,
       });
       return res.url;
     };

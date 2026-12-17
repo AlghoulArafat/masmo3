@@ -1,7 +1,7 @@
 // الحالة العامة والإعدادات
 import { db } from './db.js';
 
-export const APP_VERSION = '1.0.9 (10)';
+export const APP_VERSION = '1.1.0 (11)';
 
 export const S = {
   docs: [],
@@ -26,7 +26,7 @@ export const DEFAULTS = {
   sleepMin: 0,
   descImages: true,
   tableCells: true,
-  tashkeel: false,
+  cloudTashkeel: true,
   skipRunning: true,
   autoScroll: true,
   cloudOn: false,
@@ -36,15 +36,37 @@ export const DEFAULTS = {
   cloudVoice: 'Kore',
 };
 
+// إعدادات حسّاسة تُحفظ في مكانين: قاعدة البيانات وذاكرة المتصفح الدائمة،
+// حتى لا يرجع التبديل مقفولًا بعد إعادة التشغيل.
+const MIRROR = ['cloudOn', 'cloudKey', 'cloudVoice', 'voice', 'rate', 'theme'];
+const mirrorKey = (k) => 'masmo3.set.' + k;
+
+function readMirror() {
+  const o = {};
+  try {
+    for (const k of MIRROR) {
+      const raw = window.localStorage.getItem(mirrorKey(k));
+      if (raw !== null) o[k] = JSON.parse(raw);
+    }
+  } catch (e) {}
+  return o;
+}
+
+function writeMirror(k, v) {
+  try { window.localStorage.setItem(mirrorKey(k), JSON.stringify(v)); } catch (e) {}
+}
+
 export async function loadSettings() {
-  const s = await db.settings();
-  S.settings = { ...DEFAULTS, ...s };
+  let s = {};
+  try { s = await db.settings(); } catch (e) { s = {}; }
+  S.settings = { ...DEFAULTS, ...readMirror(), ...s };
   return S.settings;
 }
 
 export async function saveSetting(k, v) {
   S.settings[k] = v;
-  await db.setSetting(k, v);
+  if (MIRROR.includes(k)) writeMirror(k, v);
+  try { await db.setSetting(k, v); } catch (e) {}
 }
 
 export function applyTheme() {
