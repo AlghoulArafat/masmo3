@@ -1,5 +1,6 @@
 // مسموع — النواة: التوجيه، المكتبة، الاستيراد
 import { db, uid } from './db.js';
+import { migrateDiag, pingBridge, chunkMaxLearned } from './ttscloud.js';
 import { S, loadSettings, saveSetting, applyTheme } from './state.js';
 import { h, ico, toast, sheet, closeSheet, fileInput, confirmSheet } from './ui.js';
 import { detectKind, parseFile } from './parse.js';
@@ -35,6 +36,9 @@ export async function boot() {
     sleep: () => { toast('توقف الصوت حسب مؤقت النوم'); window.dispatchEvent(new CustomEvent('playsleep')); },
     sleepTick: (s) => window.dispatchEvent(new CustomEvent('sleeptick', { detail: s })),
     engine: () => window.dispatchEvent(new CustomEvent('engine')),
+    cloudfail: (info) => window.dispatchEvent(new CustomEvent('cloudfail', { detail: info })),
+    cloudlate: (sec) => window.dispatchEvent(new CustomEvent('cloudlate', { detail: sec })),
+    toastmsg: (t) => toast(t),
   });
 
   onVoicesReady((vs) => {
@@ -44,6 +48,9 @@ export async function boot() {
     window.dispatchEvent(new CustomEvent('voices'));
   });
   S.player.setRate(S.settings.rate || 1);
+  migrateDiag().catch(() => {});
+  pingBridge().catch(() => {});
+  chunkMaxLearned().then(m => { S.player._chunkMax = m; }).catch(() => {});
 
   window.addEventListener('hashchange', route);
   window.addEventListener('tts-nolanguage', () => {
@@ -87,7 +94,7 @@ function route() {
   const [path, qs] = hash.slice(2).split('?');
   const parts = path.split('/').filter(Boolean);
   const params = new URLSearchParams(qs || '');
-  if (parts[0] === 'reader' && parts[1]) return renderReader(parts[1], params.get('tab') || 'content');
+  if (parts[0] === 'reader' && parts[1]) return renderReader(parts[1], params.get('tab') || 'page');
   if (parts[0] === 'element' && parts[1]) return renderElement(parts[1], +parts[2]);
   if (parts[0] === 'settings') return renderSettings();
   return renderLibrary();
@@ -189,7 +196,7 @@ export function renderLibrary() {
     listWrap.append(wrap);
   };
 
-  v.append(
+  const libNodes = [
     h('div', { class: 'hdr' },
       h('div', { class: 'avatar', text: 'م' }),
       h('div', { class: 'titles' },
@@ -217,10 +224,11 @@ export function renderLibrary() {
       h('div', { class: 'pcount', text: pluralAr(picking.size, PICK_FORMS) }),
       h('button', { class: 'btn primary', onclick: deletePicked }, ico('trash'), h('span', { text: 'حذف' })),
       h('button', { class: 'btn plain', onclick: () => { selectMode = false; picking.clear(); renderLibrary(); } }, h('span', { text: 'إلغاء' }))
-    ) : null
-  );
+    ) : null,
+  ];
+  // نستبعد أي عنصر فارغ (مثل الكارت المميز عند عدم وجود مستند) حتى لا يظهر نص null
+  libNodes.filter(Boolean).forEach(n => v.append(n));
   refreshList();
-  if (featEl) { /* featured already appended */ }
 }
 
 function featuredDoc() {
@@ -261,10 +269,7 @@ function docRow(d) {
     h('div', { class: 'when', text: fmtRelative(d.lastOpenedAt || d.createdAt) }),
     selectMode
       ? h('div', { class: 'pick' + (isPicked ? ' on' : ''), 'aria-hidden': 'true' })
-      : h('button', {
-          class: 'iconbtn ghost', 'aria-label': 'حذف المستند من المكتبة',
-          onclick: (e) => { e.stopPropagation(); deleteDoc(d.id); },
-        }, ico('trash'))
+      : null
   );
 }
 
@@ -338,7 +343,7 @@ async function importOne(file) {
     let elements = 0;
     res.blocks.forEach((b, i) => {
       if (b.kind === 'table' || b.kind === 'image') elements++;
-      const segs = blockSegments(b, id, i);
+      const segs = blockSegments(b, id, i, { tableCells: S.settings.tableCells !== false });
       if (!segs.length && b.kind !== 'table' && b.kind !== 'image') return;
       blocks.push({ ...b, docId: id, idx: blocks.length, segments: segs });
     });

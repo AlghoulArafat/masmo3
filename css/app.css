@@ -86,7 +86,7 @@ a{color:inherit;text-decoration:none}
 
 .fplay{width:44px;height:44px;flex:0 0 auto;border-radius:50%;background:var(--gold);color:#3B2A00;display:grid;place-items:center;box-shadow:0 6px 16px rgba(0,0,0,.25);z-index:2}
 .fplay svg{width:20px;height:20px}
-.fbar{flex:1;height:5px;border-radius:3px;background:rgba(255,255,255,.22);overflow:hidden}
+.fbar{flex:1;height:5px;border-radius:3px;background:rgba(255,255,255,.22);overflow:hidden;direction:rtl}
 .fbar i{display:block;height:100%;background:var(--gold);border-radius:3px}
 
 /* ---------- section title ---------- */
@@ -129,7 +129,7 @@ html[data-theme="dark"] .tabbar button.on{color:var(--green)}
 .rdr-top .rt h2{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rdr-top .rt .sub{font-size:11px;color:var(--muted)}
 .pct{font-size:12px;font-weight:700;color:var(--green);min-width:38px;text-align:center}
-.pbar{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-bottom:12px}
+.pbar{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-bottom:12px;direction:rtl}
 .pbar i{display:block;height:100%;background:var(--green);border-radius:2px;transition:width .25s}
 
 .paper{background:var(--card);border-radius:20px;padding:20px 18px 26px;box-shadow:var(--shadow);margin-bottom:14px}
@@ -273,3 +273,28 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;heigh
 .pickbar .pcount{flex:1;font-weight:700;font-size:12.5px;white-space:nowrap}
 .pickbar .btn{flex:0 0 auto;padding:10px 14px}
 .pickbar .btn svg{width:17px;height:17px}
+
+/* كارت فشل الصوت السحابي وسطر البطء */
+.cloudfail{margin:10px 12px 0;padding:12px 14px;border-radius:14px;background:#FFF6F1;border:1px solid #F0C9B4}
+.cloudfail .cf-t{font-weight:800;font-size:13.5px;color:#8A3B12}
+.cloudfail .cf-d{font-size:12px;color:#7A4A2E;line-height:1.8;margin-top:4px}
+.cloudfail .cf-s{font-size:11.5px;color:#8A3B12;margin-top:4px;font-weight:700}
+.cloudfail .btnrow{margin:10px 0 0}
+.cloudfail .btn{padding:10px 8px;font-size:12.5px}
+.cloudfail .cf-more{background:none;border:0;color:var(--muted);font-size:11.5px;text-decoration:underline;padding:8px 0 0;width:100%}
+.cloudlate{display:flex;align-items:center;gap:10px;margin:10px 12px 0;padding:9px 12px;border-radius:12px;background:var(--green-soft);border:1px solid var(--line)}
+.cloudlate span{flex:1;font-size:11.5px;font-weight:700;color:var(--green);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cloudlate .btn.small{flex:0 0 auto;padding:6px 8px;font-size:11px;white-space:nowrap}
+.backcloud{display:block;margin:8px 12px 0;background:none;border:0;color:var(--green);font-size:12px;font-weight:700;text-decoration:underline;padding:4px 0}
+.diag-pre{white-space:pre-wrap;word-break:break-word;font-size:11.5px;line-height:1.9;background:var(--green-soft);border-radius:10px;padding:10px;max-height:46vh;overflow:auto;text-align:start;direction:rtl}
+html[data-theme="dark"] .cloudfail{background:#2A1D16;border-color:#5A3A25}
+html[data-theme="dark"] .cloudfail .cf-t{color:#F0B48C}
+html[data-theme="dark"] .cloudfail .cf-d{color:#D8B49B}
+html[data-theme="dark"] .cloudfail .cf-s{color:#F0B48C}
+/* صفوف الإعدادات المضغوطة */
+.row.linkrow{width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:start}
+.row.linkrow .chev{color:var(--muted);font-size:16px}
+.btnrow.tight{margin:8px 0 0;gap:8px}
+.btnrow.tight .btn.small{flex:1 1 0;padding:10px 8px;font-size:12px}
+.btnrow.tight .btn svg{width:16px;height:16px}
+.btn:disabled{opacity:.45}

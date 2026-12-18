@@ -3,10 +3,10 @@ import { S, saveSetting, applyTheme, APP_VERSION } from './state.js';
 import { h, ico, toast, sheet, closeSheet, confirmSheet } from './ui.js';
 import { listVoices, pickVoice, onVoicesReady, speakSample, arabicVoiceState, openTtsSettings, engineInfo, engineLabel } from './tts.js';
 import { arNum, arDecimal, fmtSize, fmtDuration, pluralAr, SEG_FORMS, DOC_FORMS, MIN_FORMS, CHAR_FORMS, VOICE_FORMS } from './textfix.js';
-import { usageState, CLOUD_VOICES, testKey, maskKey, lastAttemptStored, diagReport, cacheStats, clearCache } from './ttscloud.js';
+import { usageState, CLOUD_VOICES, testKey, maskKey, lastAttemptStored, diagReport, cacheStats, clearCache, probeService, probeSummaryAr, probeReasonAr, quotaState, pagesFromRequests, CHUNK_MAX, PROVIDERS, MICROSOFT_VOICES, providerOf, voiceOf } from './ttscloud.js';
 import { db } from './db.js';
 
-let cloudOpen = false;
+let cloudOpen = true;
 let wantConsent = false;
 const view = () => document.getElementById('view');
 const tabbar = () => document.getElementById('tabbar');
@@ -32,7 +32,7 @@ export function renderSettings() {
   ));
 
   // ---------- الصوت ----------
-  v.append(h('div', { class: 'set-h', text: 'الصوت' }));
+  v.append(h('div', { class: 'set-h', text: 'صوت الجهاز' }));
   if (arabicVoiceState() === 0) {
     const info = engineInfo();
     const label = engineLabel(info.pkg);
@@ -59,14 +59,16 @@ export function renderSettings() {
   const DEF = { name: 'صوت النظام الافتراضي', lang: 'ar', local: true, ar: true, isDefault: true };
   const advBox = h('div', { class: 'set-card', id: 'adv-voices', hidden: true });
   const advBtn = h('button', {
-    class: 'btn plain', 'aria-expanded': 'false', 'aria-controls': 'adv-voices',
+    class: 'row linkrow', 'aria-expanded': 'false', 'aria-controls': 'adv-voices',
     onclick: () => {
       const open = advBox.hidden;
       advBox.hidden = !open;
       advBtn.setAttribute('aria-expanded', String(open));
-      advBtn.querySelector('span').textContent = open ? 'إغلاق أصوات الجهاز' : 'أصوات الجهاز (متقدم)';
+      advBtn.querySelector('span').textContent = open ? 'إخفاء بقية الأصوات' : 'بقية أصوات الجهاز';
     },
-  }, ico('list'), h('span', { text: 'أصوات الجهاز (متقدم)' }));
+  }, h('div', {}, h('div', { class: 'rl', text: 'بقية أصوات الجهاز' }),
+    h('div', { class: 'rs', text: 'قائمة أصوات النظام المتاحة' })),
+  h('span', { class: 'chev', text: '‹' }));
 
   const list = [DEF, ...voices];
   for (const vo of list.slice(0, 12)) {
@@ -90,9 +92,9 @@ export function renderSettings() {
   }
   v.append(advBtn);
   v.append(advBox);
-  v.append(h('div', { class: 'btnrow' },
-    h('button', { class: 'btn plain', onclick: testVoice }, ico('volume'), h('span', { text: 'اختبر الصوت' })),
-    h('button', { class: 'btn plain', onclick: refreshVoices }, ico('spark'), h('span', { text: 'تحديث الأصوات' }))
+  v.append(h('div', { class: 'btnrow tight' },
+    h('button', { class: 'btn plain small', onclick: testVoice }, ico('volume'), h('span', { text: 'اختبر الصوت' })),
+    h('button', { class: 'btn plain small', onclick: refreshVoices }, ico('spark'), h('span', { text: 'تحديث الأصوات' }))
   ));
 
   // ---------- السرعة ----------
@@ -155,29 +157,84 @@ export function renderSettings() {
     }, h('div', {}, h('div', { class: 'rl', text: title }), h('div', { class: 'rs', text: sub })), sw);
     c2.append(row);
   };
-  toggle('descImages', 'وصف الصور والأشكال', 'يتقال وصف قصير قبل قراءة التعليق');
   toggle('tableCells', 'قراءة الجداول خلية خلية', 'مع اسم العمود قبل كل قيمة');
   toggle('skipRunning', 'تخطي الرؤوس والتذييلات المتكررة', 'أرقام الصفحات وشعارات الملفات');
   toggle('autoScroll', 'تحريك الشاشة مع القراءة', 'يتبع الجملة التي تُقرأ');
   v.append(c2);
 
   // ---------- الصوت السحابي (اختياري، في نسخة الأندرويد فقط) ----------
-  const cloudBridge = typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function';
+  const cloudBridge = typeof window !== 'undefined' && window.AndroidTTS
+    && (typeof window.AndroidTTS.edgeTts === 'function' || typeof window.AndroidTTS.cloudTts === 'function');
   if (cloudBridge) {
     try {
-    v.append(h('div', { class: 'set-h', text: 'إضافات' }));
+    v.append(h('div', { class: 'set-h', text: 'الصوت السحابي' }));
     const key = String(S.settings.cloudKey || '').trim();
-    const cloudBox = h('div', { class: 'set-card', id: 'cloud-box', hidden: !cloudOpen });
-    const cloudBtn = h('button', {
-      class: 'btn plain', 'aria-expanded': String(cloudOpen), 'aria-controls': 'cloud-box',
-      onclick: () => {
-        cloudOpen = cloudBox.hidden;
-        cloudBox.hidden = !cloudOpen;
-        cloudBtn.setAttribute('aria-expanded', String(cloudOpen));
-        cloudBtn.querySelector('span').textContent = cloudOpen ? 'إغلاق الصوت السحابي' : 'الصوت السحابي (اختياري)';
-      },
-    }, ico('cloud'), h('span', { text: cloudOpen ? 'إغلاق الصوت السحابي' : 'الصوت السحابي (اختياري)' }));
-    v.append(cloudBtn);
+    const cloudBox = h('div', { class: 'set-card', id: 'cloud-box' });
+    const provider = providerOf(S.settings);
+    const providerRow = h('div', { class: 'row', style: { display: 'block' } },
+      h('div', { class: 'rl', text: 'مزوّد الصوت' }),
+      h('div', { class: 'presets' }, ...Object.keys(PROVIDERS).map((id) => h('button', {
+        class: provider === id ? 'on' : '',
+        onclick: async () => {
+          await saveSetting('cloudProvider', id);
+          if (id === 'microsoft') await saveSetting('cloudVoice', voiceOf({ cloudProvider: 'microsoft' }));
+          else await saveSetting('cloudVoice', 'Kore');
+          renderSettings();
+        },
+      }, PROVIDERS[id].label))));
+    cloudBox.append(providerRow);
+
+    // بطاقة مايكروسوفت: بلا مفتاح وبلا حساب، ويحتاج اتصالًا بالإنترنت.
+    const appendMicrosoft = (box) => {
+      box.append(h('div', { class: 'rs', style: { marginTop: '6px' }, text: 'مجاني بلا مفتاح وبلا حساب. يحتاج اتصالًا بالإنترنت، ويُرسل نص المستند إلى خدمة مايكروسوفت لتحويله إلى صوت.' }));
+      const sw = h('div', { class: 'switch' + (S.settings.cloudOn ? ' on' : ''), 'aria-hidden': 'true' });
+      const stateLine = h('div', { class: 'rs', text: '' });
+      const paint = () => {
+        stateLine.textContent = S.settings.cloudOn
+          ? 'مفعّل — يقرأ بصوت مايكروسوفت، وإن تعذّر ظهر كارت تختار منه.'
+          : 'متوقف — يقرأ بصوت الجهاز.';
+      };
+      paint();
+      const row = h('div', {
+        class: 'row', role: 'switch', 'aria-checked': String(!!S.settings.cloudOn), tabindex: '0',
+        onclick: async () => {
+          S.settings.cloudOn = !S.settings.cloudOn;
+          await saveSetting('cloudOn', S.settings.cloudOn);
+          sw.classList.toggle('on', !!S.settings.cloudOn);
+          row.setAttribute('aria-checked', String(!!S.settings.cloudOn));
+          paint();
+        },
+      }, h('div', {}, h('div', { class: 'rl', text: 'استخدام صوت مايكروسوفت' }), stateLine), sw);
+      box.append(row);
+      const cur = voiceOf(S.settings);
+      const voicesRow = h('div', { class: 'row', style: { display: 'block' } },
+        h('div', { class: 'rl', text: 'الصوت' }),
+        h('div', { class: 'presets' }, ...MICROSOFT_VOICES.map((vo) => h('button', {
+          class: cur === vo.id ? 'on' : '',
+          onclick: async () => {
+            await saveSetting('cloudVoice', vo.id);
+            renderSettings();
+            toast('الصوت: ' + vo.label);
+          },
+        }, vo.label.split(' — ')[0]))));
+      box.append(voicesRow);
+      box.append(h('div', { class: 'note-plain', text: 'سرعة القراءة من الشريط أعلاه تُرسل إلى الخدمة مباشرة.' }));
+      const cacheRow = h('div', { class: 'row' },
+        h('div', {}, h('div', { class: 'rl', text: 'الصوت المحفوظ' }), h('div', { class: 'rs', id: 'ms-cache-line', text: '…' })),
+        h('button', { class: 'btn plain', id: 'ms-cache-clear', disabled: true, onclick: async () => {
+          await clearCache();
+          renderSettings();
+          toast('مُسح الصوت المحفوظ');
+        } }, h('span', { text: 'مسح' })));
+      box.append(cacheRow);
+      cacheStats().then(c => {
+        const line = document.getElementById('ms-cache-line');
+        if (line) line.textContent = c.count ? arDecimal(c.bytes / (1024 * 1024), 1) + ' ميجا في ' + pluralAr(c.count, SEG_FORMS) : 'لا يوجد صوت محفوظ';
+        const cb = document.getElementById('ms-cache-clear');
+        if (cb) { cb.disabled = !c.count; cb.style.opacity = c.count ? '1' : '0.45'; }
+      }).catch(() => {});
+    };
+
 
     let keyBusy = false;
     const saveKey = async (raw) => {
@@ -215,7 +272,9 @@ export function renderSettings() {
       try { window.open(url, '_blank'); } catch (e) { toast('افتح المتصفح ثم صفحة المفتاح'); }
     };
 
-    if (!key) {
+    if (provider === 'microsoft') {
+      appendMicrosoft(cloudBox);
+    } else if (!key) {
       cloudBox.append(h('div', { class: 'rl', text: 'الصوت السحابي' }));
       cloudBox.append(h('div', { class: 'rs', style: { marginTop: '4px' }, text: 'ميزة اختيارية تحتاج مفتاحًا خاصًا بك من Google. التطبيق يعمل كاملًا بدونها بصوت الجهاز.' }));
       cloudBox.append(h('div', { class: 'rs', style: { marginTop: '4px' }, text: 'المفتاح يُحفظ على هذا الجهاز وحده، ولا يُرسل إلى أي جهة غير Google.' }));
@@ -246,11 +305,11 @@ export function renderSettings() {
         } }, h('span', { text: 'تغيير' }))));
 
       // سويتش مثل بقية التطبيق، والحالة مكتوبة بجانبه
-      const stateLine = h('div', { class: 'rs', text: '' });
+      const stateLine = h('div', { class: 'rs', id: 'cloud-toggle-sub', text: '' });
       const sw = h('div', { class: 'switch' + (S.settings.cloudOn ? ' on' : ''), 'aria-hidden': 'true' });
       const paint = () => {
         stateLine.textContent = S.settings.cloudOn
-          ? 'مُشغَّل — يقرأ بصوت Gemini، ويعود لصوت الجهاز عند انقطاع الاتصال.'
+          ? 'مفعّل — يقرأ بصوت Gemini، وإن تعذّر ظهر كارت تختار منه.'
           : 'متوقف — يقرأ بصوت الجهاز.';
       };
       paint();
@@ -298,8 +357,9 @@ export function renderSettings() {
         cloudBox.insertBefore(consentCard, cloudBox.firstChild);
       }
 
+      if (provider === 'gemini') {
       const voiceRow = h('div', { class: 'row', style: { display: 'block' } },
-        h('div', { class: 'rl', text: 'الصوت' }),
+        h('div', { class: 'rl', id: 'cloud-voice-label', text: 'نبرة الصوت السحابي' }),
         h('div', { class: 'presets' }, ...CLOUD_VOICES.map((vo) => h('button', {
           class: S.settings.cloudVoice === vo.id ? 'on' : '',
           onclick: async () => {
@@ -314,11 +374,12 @@ export function renderSettings() {
       usageState().then(u => {
         infoRow.textContent = 'الاستخدام هذا الشهر: ' + pluralAr(u.used, CHAR_FORMS) + '. الرقم معلوماتي فقط ولا يمنع القراءة.';
       }).catch(() => { infoRow.textContent = ''; });
+      }
 
       // الصوت المحفوظ
       const cacheRow = h('div', { class: 'row' },
         h('div', {}, h('div', { class: 'rl', text: 'الصوت المحفوظ' }), h('div', { class: 'rs', text: '…' })),
-        h('button', { class: 'btn plain', onclick: async () => {
+        h('button', { class: 'btn plain', id: 'cache-clear', disabled: true, onclick: async () => {
           await clearCache();
           renderSettings();
           toast('مُسح الصوت المحفوظ');
@@ -327,11 +388,12 @@ export function renderSettings() {
       const cacheLine = cacheRow.querySelector('.rs');
       cacheStats().then(c => {
         cacheLine.textContent = c.count ? arDecimal(c.bytes / (1024 * 1024), 1) + ' ميجا في ' + pluralAr(c.count, SEG_FORMS) : 'لا يوجد صوت محفوظ';
+        const cb = document.getElementById('cache-clear');
+        if (cb) { cb.disabled = !c.count; cb.style.opacity = c.count ? '1' : '0.45'; }
       }).catch(() => { cacheLine.textContent = ''; });
 
-      // آخر محاولة سحابية + تقرير تشخيص
+      // تشخيص: صف واحد قابل للفتح، وفيه آخر محاولة وزر نسخ التقرير
       const diagRow = h('div', { class: 'note-plain', text: '' });
-      cloudBox.append(diagRow);
       const copyDiag = async () => {
         const txt = await diagReport(S.settings);
         let ok = false;
@@ -343,14 +405,60 @@ export function renderSettings() {
           h('div', { class: 'note', style: { whiteSpace: 'pre-wrap', direction: 'rtl' }, text: txt }),
           h('div', { class: 'btnrow' }, h('button', { class: 'btn plain', onclick: closeSheet, text: 'إغلاق' }))));
       };
-      cloudBox.append(h('div', { class: 'btnrow' },
-        h('button', { class: 'btn plain', onclick: copyDiag }, ico('copy'), h('span', { text: 'نسخ تقرير التشخيص' }))));
+      const probeLine = h('div', { class: 'note-plain', id: 'probe-line', text: '' });
+      const runProbe = async () => {
+        const k = String(S.settings.cloudKey || '').trim();
+        if (!k) { toast('احفظ المفتاح أولًا.'); return; }
+        probeLine.textContent = 'جارٍ فحص الاتصال…';
+        try {
+          const res = await probeService(k);
+          const reason = probeReasonAr(res);
+          probeLine.textContent = reason ? reason + ' ' + probeSummaryAr(res) : probeSummaryAr(res);
+        } catch (e) {
+          probeLine.textContent = (e && e.message === 'cloud_unavailable')
+            ? 'فحص الاتصال يعمل في نسخة الأندرويد فقط.'
+            : 'تعذّر — لم يرجع الجسر أي نتيجة.';
+        }
+      };
+      const diagBox = h('div', { class: 'set-card', id: 'diag-box', hidden: true },
+        h('div', { class: 'btnrow tight' },
+          h('button', { class: 'btn plain small', id: 'probe-btn', onclick: runProbe }, ico('cloud'), h('span', { text: 'فحص الاتصال' })),
+          h('button', { class: 'btn plain small', onclick: copyDiag }, ico('copy'), h('span', { text: 'نسخ التقرير' }))),
+        probeLine,
+        diagRow);
+      const diagBtn = h('button', {
+        class: 'row linkrow', 'aria-expanded': 'false', 'aria-controls': 'diag-box',
+        onclick: () => {
+          const open = diagBox.hidden;
+          diagBox.hidden = !open;
+          diagBtn.setAttribute('aria-expanded', String(open));
+          diagBtn.querySelector('span').textContent = open ? 'إخفاء التشخيص' : 'تشخيص';
+        },
+      }, h('div', {}, h('div', { class: 'rl', text: 'تشخيص' }),
+        h('div', { class: 'rs', text: 'فحص الاتصال وتقرير الصوت السحابي' })),
+      h('span', { class: 'chev', text: '‹' }));
+      cloudBox.append(diagBtn);
+      cloudBox.append(diagBox);
       lastAttemptStored().then((d) => {
         if (!d) { diagRow.textContent = ''; return; }
         const code = d.status ? String(d.status) : '—';
         const msg = (d.message || '').replace(/\s+/g, ' ').slice(0, 90);
-        diagRow.textContent = 'آخر محاولة: ' + code + (d.model ? ' · ' + d.model : '') + (msg ? ' — ' + msg : '');
+        const stg = d.stage ? ' · المرحلة: ' + d.stage : '';
+        diagRow.textContent = 'آخر محاولة: ' + code + (d.model ? ' · ' + d.model : '') + stg + (msg ? ' — ' + msg : '');
       }).catch(() => { diagRow.textContent = ''; });
+
+      const quotaLine = provider === 'gemini' ? h('div', { class: 'note-plain', id: 'quota-line', text: '' }) : h('div', { class: 'note-plain', id: 'quota-line', text: '', hidden: true });
+      if (provider === 'gemini') quotaState().then(q => {
+        quotaLine.textContent = 'حصة النهاردة: استُخدم ' + arNum(q.totalUsed) + ' طلب من ' + arNum(q.limit * q.models.length)
+          + '، والمتبقي ' + arNum(q.totalLeft) + ' طلب، ويكفي حوالي ' + arNum(pagesFromRequests(q.totalLeft)) + ' صفحة. تتجدد ١٠ صباحًا.';
+        if (q.totalLeft < 5) { quotaLine.style.color = '#C0563A'; quotaLine.style.fontWeight = '700'; }
+      }).catch(() => {});
+      cloudBox.append(quotaLine);
+      // الأهم أولًا: الحصة ثم الصوت المحفوظ
+      try {
+        cloudBox.insertBefore(quotaLine, cloudBox.firstChild);
+        cloudBox.insertBefore(cacheRow, quotaLine.nextSibling);
+      } catch (e) {}
     }
     v.append(cloudBox);
       } catch (e) { /* قسم اختياري: لا نكسر شاشة الإعدادات */ }
@@ -370,7 +478,7 @@ export function renderSettings() {
   v.append(h('div', { class: 'set-h', text: 'قريبًا' }));
   const soon = h('div', { class: 'set-card soon' });
   for (const [t1, t2] of [
-    ['وصف الصور بالذكاء الاصطناعي', 'موديل على الجهاز يوصف الصورة بالكلام، للأجهزة القوية فقط'],
+    ['وصف الصور بالذكاء الاصطناعي', 'موديل رؤية يوصف الصورة قبل قراءتها؛ حاليًا يُقال وصف عام فقط'],
     ['الترجمة', 'ترجمة فقرة أو مستند كامل مع القراءة'],
     ['خط اليد', 'قراءة الملاحظات المكتوبة بخط اليد'],
     ['المزامنة بين الأجهزة', 'نسخة احتياطية مشفّرة بين الموبايل والكمبيوتر'],
@@ -381,7 +489,7 @@ export function renderSettings() {
   // ---------- عن التطبيق ----------
   v.append(h('div', { class: 'set-h', text: 'عن التطبيق' }));
   const info = h('div', { class: 'set-card' });
-  info.append(h('div', { class: 'row' }, h('div', {}, h('div', { class: 'rl', text: 'مسموع' }), h('div', { class: 'rs', text: 'الإصدار ' + arNum(APP_VERSION) + ' — قارئ بالصوت يشتغل أوفلاين' }))));
+  info.append(h('div', { class: 'row' }, h('div', {}, h('div', { class: 'rl', text: 'مسموع' }), h('div', { class: 'rs', text: 'الإصدار ' + arNum(APP_VERSION) + ' — قارئ بالصوت يعمل أوفلاين' }))));
   info.append(h('div', { class: 'row' }, h('div', {}, h('div', { class: 'rl', text: 'طُوّر بواسطة عرفات الغول' }), h('div', { class: 'rs', text: 'فكرة وتصميم ومتابعة' }))));
   const storeRow = h('div', { class: 'row' }, h('div', {}, h('div', { class: 'rl', text: 'المكتبة على الجهاز' }), h('div', { class: 'rs', id: 'store-size', text: '…' })));
   info.append(storeRow);
@@ -395,6 +503,28 @@ export function renderSettings() {
     const el = document.getElementById('store-size');
     if (el) el.textContent = `${pluralAr(S.docs.length, DOC_FORMS)}، ${fmtSize(est.usage || 0)}`;
   }).catch(() => {});
+
+  reorderSettingsSections(v);
+}
+
+// يعيد ترتيب أقسام الإعدادات: السحابي أولًا لأن الحصة هي القيد الحقيقي
+function reorderSettingsSections(v) {
+  const ORDER = ['الصوت السحابي', 'صوت الجهاز', 'سرعة القراءة', 'القراءة', 'مؤقت النوم', 'المظهر', 'قريبًا', 'عن التطبيق'];
+  const kids = [...v.children];
+  const blocks = [];
+  let cur = null;
+  for (const el of kids) {
+    if (el.classList && el.classList.contains('hdr')) continue;
+    if (el.classList && el.classList.contains('set-h')) {
+      cur = { title: (el.textContent || '').trim(), nodes: [el] };
+      blocks.push(cur);
+    } else if (cur) cur.nodes.push(el);
+  }
+  const rank = (t) => { const i = ORDER.indexOf(t); return i < 0 ? 99 : i; };
+  blocks.sort((a, b) => rank(a.title) - rank(b.title));
+  const frag = document.createDocumentFragment();
+  blocks.forEach(b => b.nodes.forEach(n => frag.append(n)));
+  v.append(frag);
 }
 
 function selectVoice(vo) {

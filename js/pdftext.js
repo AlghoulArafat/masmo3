@@ -1,4 +1,5 @@
 // إصلاح نص PDF المستخرج: عيوب شائعة في ملفات عربية مصدّرة من برامج تصميم.
+import { lexiconLoaded, fixWordLexicon } from './lexicon.js';
 // القاعدة الحاكمة: لا نلمس كلمة سليمة. عند الشك نترك النص كما هو.
 
 const AR = '\\u0621-\\u064A';
@@ -41,6 +42,23 @@ export function fixReversedLamHamza(s) {
     const fixed = LAM_MAP.get(word);
     return fixed ? pre + fixed : m;
   });
+}
+
+/**
+ * «ال» واقفة لوحدها بين مسافتين ← «لا». أداة التعريف لا تُكتب واقفة أبدًا،
+ * فالقرينة قوية. ولا نلمس «ال» داخل كلمة أو ملتصقة بحرف («عالم»، «سالم»، «الكلام»).
+ */
+export function fixStandaloneAlefLam(s) {
+  // استثناء: «ال» قبل رقم شرعية («الـ١٨»)، فما نلمسهاش
+  return String(s || '').replace(/(^|[\s(«"'\[\-–—:؛،])ال(?=$|[\s،.:؛!؟)»\]\-–—…])(?!\s*[0-9\u0660-\u0669])/g, '$1لا');
+}
+
+/**
+ * «اهلل» و«هللا» تسلسلان لا وجود لهما في العربية: ناتجان عن تخزين شكل «ﷲ» بترتيب مقلوب.
+ * «لله» وحدها لا تُلمس لأنها كلمة صحيحة (تكرارها في القاموس ١٠٦١٨٧٦).
+ */
+export function fixAllahSequence(s) {
+  return String(s || '').replace(/اهلل/g, 'الله').replace(/هللا/g, 'الله');
 }
 
 /** تنوين منزاح قبل الهمزة: «بناًء» ← «بناءً» */
@@ -116,12 +134,21 @@ export function joinBrokenLetters(s) {
   return out.join('');
 }
 
+/** تبديل «ال» بـ«لا» داخل الكلمة، بالقاموس وحده: الناتج موجود والأصل غير موجود. */
+export function applyLexicon(s) {
+  if (!lexiconLoaded()) return String(s || '');
+  return String(s || '').replace(/[\u0621-\u064A\u064B-\u0652\u0670\u0640]+/g, (w) => fixWordLexicon(w));
+}
+
 /** الإصلاح الكامل لنص مستخرج من PDF */
 export function repairPdfText(s) {
   let out = String(s || '');
   out = fixLamAlef(out);
   out = fixReversedLamHamza(out);
   out = fixReversedLamAlef(out);
+  out = fixStandaloneAlefLam(out);
+  out = fixAllahSequence(out);
+  out = applyLexicon(out);
   out = fixSplitTanween(out);
   out = fixShiftedTanween(out);
   out = dropStrayMarks(out);

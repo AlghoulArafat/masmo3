@@ -186,7 +186,7 @@ function linesToBlocks(items, pageNum, sizeMed) {
 }
 
 // ---- تحويل كتلة إلى مقاطع قراءة ----
-export function blockSegments(block, docId, blockIdx) {
+export function blockSegments(block, docId, blockIdx, opts = {}) {
   const segs = [];
   const push = (text, kind, extra = {}) => {
     const t = (text || '').trim();
@@ -199,7 +199,18 @@ export function blockSegments(block, docId, blockIdx) {
     const t = block.table;
     const head = t.header && t.header.length ? t.header : null;
     if (block.caption) push(block.caption, 'caption');
+    // خلية خلية (الافتراضي) أو صفًّا صفًّا حسب الإعداد
+    const cells = opts.tableCells !== false;
     for (let r = 0; r < t.rows.length; r++) {
+      if (!cells) {
+        const vals = [];
+        for (let c = 0; c < t.cols; c++) {
+          const v = (t.rows[r][c] || '').trim();
+          if (v) vals.push(v);
+        }
+        if (vals.length) push(vals.join('، '), 'row', { r, cells: vals.length });
+        continue;
+      }
       for (let c = 0; c < t.cols; c++) {
         const val = (t.rows[r][c] || '').trim();
         if (!val) continue;

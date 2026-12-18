@@ -3,8 +3,8 @@ import { db } from './db.js';
 import { S, saveSetting } from './state.js';
 import { h, ico, toast, sheet, closeSheet } from './ui.js';
 import { fmtDuration, arNum, arDecimal, splitSentences, estimateSeconds, speakableNumbers, pluralAr, SEG_FORMS, ELEM_FORMS, ROW_FORMS, COL_FORMS } from './textfix.js';
-import { tafqeet } from './tafqit.js';
-import { splitForCloud, prepareManifest, estimateBytes, nextMissing, synthesize, cacheKeyOf, TTS_MODELS } from './ttscloud.js';
+import { forSpeech } from './speech.js';
+import { splitForCloud, prepareManifest, estimateBytes, nextMissing, synthesize, cacheKeyOf, TTS_MODELS, diagReport, quotaState, pagesFromRequests, chunkMaxLearned, providerOf, voiceOf, MS_PREFETCH } from './ttscloud.js';
 import { totalSeconds, listVoices, pickVoice } from './tts.js';
 import { saveProgress, deleteDoc } from './app.js';
 
@@ -12,7 +12,7 @@ const view = () => document.getElementById('view');
 const tabbar = () => document.getElementById('tabbar');
 let wired = false;
 let activeSpan = null;
-let autoScroll = true;
+let userScrollPause = false; // توقف مؤقت بلمس المستخدم، مستقل عن الإعداد
 let pageNo = 1;
 
 const _urls = new Map();
@@ -49,7 +49,7 @@ async function loadDoc(id) {
 }
 
 // ---------------- الواجهة الرئيسية للقارئ ----------------
-export async function renderReader(id, tab = 'content') {
+export async function renderReader(id, tab = 'page') {
   S.view = 'reader';
   const v = view();
   v.className = 'view reader';
@@ -103,12 +103,24 @@ export async function prefetchDoc() {
   const doc = S.doc;
   if (!doc) return;
   if (!S.settings.cloudOn) { toast('شغّل الصوت السحابي أولًا من الإعدادات'); return; }
-  const text = tafqeet(speakableNumbers(S.segs.map(x => x.text).join(' ')));
-  const chunks = splitForCloud(text);
+  const text = forSpeech(S.segs.map(x => x.text).join(' '));
+  const chunks = splitForCloud(text, providerOf(S.settings) === 'microsoft' ? MS_PREFETCH : await chunkMaxLearned());
   const totalChars = chunks.reduce((a, c) => a + c.length, 0);
   const sizeMb = (estimateBytes(totalChars) / 1048576).toFixed(1);
+  let quotaNote = '';
+  if (providerOf(S.settings) === 'microsoft') {
+    quotaNote = 'صوت مايكروسوفت بلا حصة ولا مفتاح. يحتاج اتصالًا بالإنترنت وقت التحضير.';
+  } else try {
+    const q = await quotaState();
+    const cm = await chunkMaxLearned();
+    const pages = pagesFromRequests(q.totalLeft, cm);
+    quotaNote = q.totalLeft <= 0
+      ? 'حصة الصوت السحابي خلصت النهاردة. ترجع ١٠ صباحًا بتوقيت القاهرة، أو اقرأ بصوت الجهاز.'
+      : 'الحصة المتبقية النهاردة: ' + arNum(q.totalLeft) + ' طلب، وتكفي حوالي ' + arNum(pages) + ' صفحة بمقاطع ' + arNum(cm) + ' حرف.';
+  } catch (e) { quotaNote = ''; }
   const go = await new Promise(res => confirmSheet(
     'تحضير الصوت',
+    quotaNote,
     `سيتم تحويل ${pluralAr(chunks.length, SEG_FORMS)}، والحجم المتوقع نحو ${arNum(sizeMb)} ميجابايت. يمكنك الإلغاء في أي وقت، ويُستكمل من آخر مقطع عند العودة.`,
     'ابدأ', () => res(true)));
   if (!go) return;
@@ -126,13 +138,14 @@ export async function prefetchDoc() {
       for (let attempt = 0; attempt < 3 && !ok; attempt++) {
         try {
           const res = await synthesize(part.text, {
-            provider: S.settings.cloudProvider,
+            provider: providerOf(S.settings),
             key: S.settings.cloudKey,
             region: S.settings.cloudRegion,
-            voice: S.settings.cloudVoice,
+            voice: voiceOf(S.settings),
+            rate: S.player.rate || S.settings.rate || 1,
             blobId: 'd' + doc.id + '-' + i,
-            tashkeel: true,
-            cacheKey: cacheKeyOf(doc.id, 0, i, S.settings.cloudVoice, TTS_MODELS[0], true),
+            tashkeel: providerOf(S.settings) === 'gemini',
+            cacheKey: cacheKeyOf(doc.id, 0, i, voiceOf(S.settings), providerOf(S.settings) === 'microsoft' ? 'edge' : TTS_MODELS[0], providerOf(S.settings) === 'gemini', S.player.rate || S.settings.rate || 1),
           });
           part.done = true;
           part.fileName = res.fileName;
@@ -324,13 +337,51 @@ function renderPage(root) {
 function engineLabel() {
   const p = S.player;
   const st = (p && p.engineState) ? p.engineState() : { kind: 'device' };
-  if (st.kind === 'cloud') return st.pending ? 'جارٍ تحضير الصوت…' : st.label;
+  if (st.kind === 'cloud') {
+    if (st.pending && st.late) return 'الصوت السحابي — جارٍ التحضير';
+    return st.pending ? 'جارٍ تحضير الصوت…' : st.label;
+  }
   const dev = 'صوت الجهاز، عربي';
   if (st.reason === 'noconsent') return dev + ' — الصوت السحابي يحتاج تفعيلًا من الإعدادات';
   if (st.reason === 'nokey') return dev + ' — الصوت السحابي غير مُسجَّل';
   if (st.reason === 'busy') return dev + ' — الخدمة مشغولة مؤقتًا';
-  if (st.reason === 'slow') return dev + ' — الصوت السحابي بطيء';
+  if (st.reason === 'deviceMode') return dev + ' — اخترت صوت الجهاز';
+  if (st.reason === 'error') return 'متوقف — تعذّر الصوت السحابي';
   return dev;
+}
+
+// تفاصيل التشخيص في شيت
+async function showCloudDetails() {
+  let txt = '';
+  try { txt = await diagReport(S.settings); } catch (e) { txt = 'تعذّر تكوين التقرير.'; }
+  sheet(h('div', {},
+    h('h3', { text: 'تفاصيل الصوت السحابي' }),
+    h('pre', { class: 'diag-pre', text: txt }),
+    h('div', { class: 'btnrow' }, h('button', { class: 'btn plain', onclick: closeSheet, text: 'إغلاق' }))
+  ));
+}
+
+// كارت فشل الصوت السحابي: القرار للمستخدم، بلا تحويل صامت
+function cloudFailCard(err) {
+  const busyLeft = err.kind === 'busy' && err.retryAt ? Math.max(0, Math.round((err.retryAt - Date.now()) / 1000)) : 0;
+  return h('div', { class: 'cloudfail', id: 'cloud-fail' },
+    h('div', { class: 'cf-t', text: 'تعذّر تشغيل الصوت السحابي' }),
+    h('div', { class: 'cf-d', text: err.detail || 'لم يصل الصوت من الخدمة.' }),
+    busyLeft ? h('div', { class: 'cf-s', id: 'cf-count', text: 'إعادة المحاولة تلقائيًا بعد ' + arNum(busyLeft) + ' ثانية' }) : null,
+    h('div', { class: 'btnrow' },
+      h('button', { class: 'btn primary', id: 'cf-retry', onclick: () => S.player.retryCloud(), text: 'أعد المحاولة' }),
+      h('button', { class: 'btn plain', id: 'cf-device', onclick: () => S.player.useDeviceVoice(), text: 'اقرأ بصوت الجهاز' })
+    ),
+    h('button', { class: 'cf-more', onclick: showCloudDetails, text: 'التفاصيل' })
+  );
+}
+
+// سطر البطء عند ١٥ ثانية، مع زر اختيار صوت الجهاز
+function cloudLateRow(waited) {
+  return h('div', { class: 'cloudlate', id: 'cloud-late' },
+    h('span', { id: 'cl-t', text: 'الصوت السحابي يتأخر… (' + arNum(Math.max(1, waited || Math.round((S.player._lateMs || 15000) / 1000))) + ' ثانية)' }),
+    h('button', { class: 'btn plain small', id: 'cl-device', onclick: () => S.player.useDeviceVoice(), text: 'اقرأ بصوت الجهاز' })
+  );
 }
 
 function renderPlayerBar() {
@@ -346,6 +397,9 @@ function renderPlayerBar() {
       ),
       h('div', { id: 'sleep-left', text: sleepLabel() })
     ),
+    p.cloudError && p.cloudError() ? cloudFailCard(p.cloudError()) : null,
+    p.cloudLate && p.cloudLate() ? cloudLateRow(Math.round((Date.now() - p._cloudTryStart) / 1000)) : null,
+    (p._deviceMode && p.cloudConfigured && p.cloudConfigured()) ? h('button', { class: 'backcloud', id: 'back-cloud', onclick: () => S.player.backToCloud(), text: 'عُد إلى الصوت السحابي' }) : null,
     h('div', { class: 'pbar' }, h('i', { id: 'seg-bar', style: { width: pctOf(S.curSeg) + '%' } })),
     h('div', { class: 'pctrl' },
       h('button', { class: 'spd', id: 'rate-btn', text: rateTxt, onclick: cycleRate }),
@@ -380,23 +434,31 @@ function updatePlayIcon() {
 
 // اختيار سريع للصوت من داخل القراءة، ويسري على القراءة الجارية
 function openVoiceSheet() {
+  const bridge = typeof window !== 'undefined' ? window.AndroidTTS : null;
+  const hasGemini = !!(bridge && typeof bridge.cloudTts === 'function');
+  const hasMs = !!(bridge && typeof bridge.edgeTts === 'function');
   const hasKey = !!(S.settings.cloudKey || '').trim();
-  const hasBridge = typeof window !== 'undefined' && window.AndroidTTS && typeof window.AndroidTTS.cloudTts === 'function';
   const consented = !!S.settings.cloudConsent;
-  const cloudOn = !!S.settings.cloudOn && hasKey && hasBridge && consented;
-  const pick = async (kind) => {
+  const cloudOn = !!S.settings.cloudOn;
+  const provider = providerOf(S.settings);
+  const voice = voiceOf(S.settings);
+  const pick = async (kind, v) => {
     if (kind === 'device') {
       await saveSetting('cloudOn', false);
     } else {
-      await saveSetting('cloudVoice', kind);
+      await saveSetting('cloudProvider', kind);
+      await saveSetting('cloudVoice', v);
       await saveSetting('cloudOn', true);
     }
     closeSheet();
     S.player._cloudFailed = false;
     S.player._cloudBusyUntil = 0;
+    S.player._deviceMode = false;
     S.player._restartChunk();
     renderPlayerBar();
-    toast(kind === 'device' ? 'الصوت: صوت الجهاز' : (kind === 'Alnilam' ? 'الصوت: صوت رجالي' : 'الصوت: صوت نسائي'));
+    toast(kind === 'device' ? 'الصوت: صوت الجهاز'
+      : kind === 'microsoft' ? 'الصوت: مايكروسوفت — حامد'
+      : (v === 'Alnilam' ? 'الصوت: Gemini — رجالي' : 'الصوت: Gemini — نسائي'));
   };
   const opt = (label, sub, on, enabled, act) => h('button', {
     class: 'voice' + (on ? ' on' : ''), role: 'radio', 'aria-checked': String(on),
@@ -406,11 +468,13 @@ function openVoiceSheet() {
   h('div', { class: 'radio' }),
   h('div', { class: 'vb' }, ico('speaker')),
   h('div', { class: 'vt' }, h('div', { class: 'vn', text: label }), h('div', { class: 'vd', text: sub })));
+  const geminiSub = hasGemini ? (hasKey ? (consented ? 'Gemini' : 'يحتاج تفعيلًا من الإعدادات') : 'يحتاج مفتاحًا من الإعدادات') : 'في نسخة الأندرويد فقط';
   const sheetEl = h('div', {},
     h('h3', { text: 'صوت القراءة' }),
     opt('صوت الجهاز', 'يعمل دون اتصال', !cloudOn, true, () => pick('device')),
-    opt('صوت نسائي', hasBridge ? (hasKey ? (consented ? 'Gemini' : 'يحتاج تفعيلًا من الإعدادات') : 'يحتاج مفتاحًا من الإعدادات') : 'في نسخة الأندرويد فقط', cloudOn && S.settings.cloudVoice !== 'Alnilam', hasBridge && hasKey && consented, () => pick('Kore')),
-    opt('صوت رجالي', hasBridge ? (hasKey ? (consented ? 'Gemini' : 'يحتاج تفعيلًا من الإعدادات') : 'يحتاج مفتاحًا من الإعدادات') : 'في نسخة الأندرويد فقط', cloudOn && S.settings.cloudVoice === 'Alnilam', hasBridge && hasKey && consented, () => pick('Alnilam')),
+    opt('مايكروسوفت — حامد', hasMs ? 'فصحى سعودية، يحتاج إنترنت' : 'في نسخة الأندرويد فقط', cloudOn && provider === 'microsoft' && voice === 'ar-SA-HamedNeural', hasMs, () => pick('microsoft', 'ar-SA-HamedNeural')),
+    opt('Gemini — نسائي', geminiSub, cloudOn && provider === 'gemini' && voice !== 'Alnilam', hasGemini && hasKey && consented, () => pick('gemini', 'Kore')),
+    opt('Gemini — رجالي', geminiSub, cloudOn && provider === 'gemini' && voice === 'Alnilam', hasGemini && hasKey && consented, () => pick('gemini', 'Alnilam')),
     h('div', { class: 'btnrow' }, h('button', { class: 'btn plain', onclick: closeSheet, text: 'إغلاق' })));
   sheet(sheetEl);
 }
@@ -450,7 +514,7 @@ export function setActive(gi, scroll = true) {
   if (span) {
     span.classList.add('active');
     activeSpan = span;
-    if (scroll && autoScroll) scrollToSeg(gi, true);
+    if (scroll && S.settings.autoScroll !== false && !userScrollPause) scrollToSeg(gi, true);
   }
   const bar = document.getElementById('seg-bar');
   if (bar) bar.style.width = pctOf(gi) + '%';
@@ -490,9 +554,24 @@ function wireOnce() {
     const sl = document.getElementById('eng-line');
     if (sl) sl.textContent = engineLabel();
   });
+  window.addEventListener('cloudfail', () => { renderPlayerBar(); });
+  window.addEventListener('cloudlate', (e) => {
+    const t = document.getElementById('cl-t');
+    if (t) t.textContent = 'الصوت السحابي يتأخر… (' + arNum(e.detail || 15) + ' ثانية)';
+    else renderPlayerBar();
+    const c = document.getElementById('cf-count');
+    if (c) {
+      const err = S.player.cloudError && S.player.cloudError();
+      if (err && err.retryAt) {
+        const left = Math.max(0, Math.round((err.retryAt - Date.now()) / 1000));
+        c.textContent = 'إعادة المحاولة تلقائيًا بعد ' + arNum(left) + ' ثانية';
+      }
+    }
+  });
   let userScrollT = null;
-  window.addEventListener('touchstart', () => { autoScroll = false; clearTimeout(userScrollT); userScrollT = setTimeout(() => (autoScroll = true), 6000); }, { passive: true });
-  window.addEventListener('wheel', () => { autoScroll = false; clearTimeout(userScrollT); userScrollT = setTimeout(() => (autoScroll = true), 6000); }, { passive: true });
+  const pauseFollow = () => { userScrollPause = true; clearTimeout(userScrollT); userScrollT = setTimeout(() => (userScrollPause = false), 6000); };
+  window.addEventListener('touchstart', pauseFollow, { passive: true });
+  window.addEventListener('wheel', pauseFollow, { passive: true });
 }
 
 // ---------------- شاشة العنصر ----------------

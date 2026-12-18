@@ -1,8 +1,10 @@
 // استيراد الملفات: PDF وWord والصور — كل التحليل على الجهاز
-import { repairArabic, splitSentences, arabicRatio, arNum } from './textfix.js';
+import { repairArabic, looksReversed, splitSentences, arabicRatio, arNum } from './textfix.js';
 import { buildDoc, blockSegments } from './order.js';
 import { repairPdfText, dropRunningHeads } from './pdftext.js';
+import { loadLexicon } from './lexicon.js';
 import { ocrImage } from './ocr.js';
+import { S } from './state.js';
 
 let pdfjsP = null;
 async function pdfjs() {
@@ -22,6 +24,8 @@ const isMark = s => MARK_RE.test(s);
 // ============ PDF ============
 export async function parsePdf(arrayBuffer, { onProgress = () => {}, rawText = false } = {}) {
   const lib = await pdfjs();
+  // القاموس يُحمَّل مرة واحدة عند أول مستند PDF، لا في كل قراءة
+  if (!rawText) { try { await loadLexicon(); } catch (e) {} }
   const task = lib.getDocument({ data: arrayBuffer, isEvalSupported: false, useSystemFonts: true });
   const pdf = await task.promise;
   const pages = [];
@@ -35,6 +39,8 @@ export async function parsePdf(arrayBuffer, { onProgress = () => {}, rawText = f
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
     const styles = tc.styles || {};
+    // قرار الاتجاه على مستوى الصفحة كلها، لا على عنصر واحد: الأصل ألا نعكس
+    const reversePage = looksReversed(tc.items.map(x => x.str || '').join(' '));
     const items = [];
     const marks = [];
     for (const it of tc.items) {
@@ -50,7 +56,7 @@ export async function parsePdf(arrayBuffer, { onProgress = () => {}, rawText = f
       }
       // التشكيل الذي يخرج عنصرًا مستقلًا في PDF يكون غالبًا في موضع مشوّش، فنتجاهله
       if (isMark(it.str)) continue;
-      const rep = repairArabic(it.str);
+      const rep = repairArabic(it.str, reversePage);
       if (rep.fixed) stats.repairedItems++;
       items.push({ str: rep.text, x: tr[4], y: vp.height - tr[5], w: it.width || 0, size, bold });
     }
@@ -88,11 +94,12 @@ export async function parsePdf(arrayBuffer, { onProgress = () => {}, rawText = f
   }
 
   onProgress(90, 'ترتيب القراءة');
-  let blocks = buildDoc(pages, { skipRunningHeads: true });
+  const skipRunningHeads = S.settings.skipRunning !== false;
+  let blocks = buildDoc(pages, { skipRunningHeads });
   // إصلاح نص PDF: لام-ألف مكسورة، حروف مبتورة، أرقام ملتصقة، رؤوس متكررة
   if (!rawText) {
     blocks = blocks.map(b => (b.text ? { ...b, text: repairPdfText(b.text) } : b));
-    blocks = dropRunningHeads(blocks);
+    if (skipRunningHeads) blocks = dropRunningHeads(blocks);
   }
   onProgress(100, 'تم');
   return { blocks, pages: pdf.numPages, stats };

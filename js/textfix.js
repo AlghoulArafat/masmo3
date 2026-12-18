@@ -31,6 +31,14 @@ export function hasForms(s) {
   return false;
 }
 
+// أشكال لام-ألف (ﻵ ﻶ ﻷ ﻸ ﻹ ﻺ ﻻ ﻼ) تُعامل كوحدة واحدة عند العكس:
+// تُستبدل برمز بديل واحد قبل العكس، ثم تُفكّ إلى حرفين بالترتيب الصحيح بعده.
+const LAM_ALEF_PLACE = {
+  0xFEF5: '\uE000', 0xFEF6: '\uE000', 0xFEF7: '\uE001', 0xFEF8: '\uE001',
+  0xFEF9: '\uE002', 0xFEFA: '\uE002', 0xFEFB: '\uE003', 0xFEFC: '\uE003',
+};
+const LAM_ALEF_BACK = { '\uE000': 'لآ', '\uE001': 'لأ', '\uE002': 'لإ', '\uE003': 'لا' };
+
 function mapForms(s) {
   let out = '';
   for (const ch of s) out += FORMS[ch.codePointAt(0)] || ch;
@@ -41,7 +49,9 @@ const KEEP_RUN = /[0-9\u0660-\u0669\u06F0-\u06F9A-Za-z@#%&+\-\/._]/;
 
 // يحوّل نصًّا بصريًا (حروف مقلوبة) إلى ترتيب منطقي مقروء
 export function visualToLogical(s) {
-  const base = mapForms(s);
+  // قبل أي تحويل: كل شكل لام-ألف يصبح رمزًا واحدًا حتى لا ينقلب نصفه عند العكس
+  const ph = [...String(s || '')].map(c => LAM_ALEF_PLACE[c.codePointAt(0)] || c).join('');
+  const base = mapForms(ph);
   const chars = [...base].reverse();
   // إعادة عكس مقاطع الأرقام واللاتينية حتى تبقى مقروءة
   let out = '';
@@ -54,14 +64,44 @@ export function visualToLogical(s) {
       i = j;
     } else { out += chars[i]; i++; }
   }
-  return out;
+  // بعد العكس: يفكّ الرمز البديل إلى لام ثم ألف (أو همزتها) بالترتيب الصحيح
+  return out.replace(/[\uE000-\uE003]/g, c => LAM_ALEF_BACK[c] || c);
+}
+
+/**
+ * قرينة الاتجاه: النص المقلوب بصريًا فيه علامات إحصائية واضحة —
+ * كلمات تبدأ بتاء مربوطة (لا تبدأ بها كلمة عربية)، وكلمات تنتهي بـ«ال»،
+ * و«ال» واقفة لوحدها. الأصل عدم العكس: لا نعكس إلا بتوافق هذه العلامات.
+ */
+export function reversedScore(text) {
+  // أشكال العرض تُحوَّل لحروفها قبل القياس، وإلا ما انعرفتش الكلمات المقلوبة
+  const toks = mapForms(String(text || '')).split(/[\s\u00A0]+/).filter(Boolean);
+  let score = 0, words = 0;
+  for (const t of toks) {
+    const w = t.replace(/[،.:؛!؟()«»"'\[\]\-–—…]/g, '');
+    if (!w) continue;
+    words++;
+    if (/^ة/.test(w)) score += 2;
+    if (w.length > 2 && /ال$/.test(w)) score += 1;
+    if (/^[اأإآ]ل$/.test(w)) score += 1;
+  }
+  return { score, words, ratio: words ? score / words : 0 };
+}
+
+/** لا نعكس إلا إذا كانت القرينة قوية. الأصل: النص سليم. */
+export function looksReversed(text) {
+  const r = reversedScore(text);
+  return r.words >= 6 && r.score >= 4 && r.ratio >= 0.2;
 }
 
 // ينظّف نصًّا مستخرجًا من PDF ويعيد {text, fixed}
-export function repairArabic(raw) {
+export function repairArabic(raw, reverse) {
   let s = String(raw || '').replace(/\u0000/g, '');
   let fixed = false;
-  if (hasForms(s)) { s = mirrorBrackets(visualToLogical(s)); fixed = true; }
+  // القرار يأتي من الخارج (قرينة الصفحة). بلا قرار صريح: لا نعكس.
+  if (reverse === true) { s = mirrorBrackets(visualToLogical(s)); fixed = true; }
+  // بلا عكس: نُحوّل أشكال العرض إلى حروفها فقط، والترتيب كما هو
+  else if (hasForms(s)) { s = mapForms(s); fixed = true; }
   s = s.replace(/\u0640+/g, ''); // تطويل
   s = s.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, ''); // محارف اتجاه
   s = s.replace(/[ \t]+/g, ' ').trim();
